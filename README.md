@@ -85,6 +85,8 @@ Give the service its own database user. `priv/grants.sql` lists everything it ne
 | `EDGE_MOTD` | empty | message of the day |
 | `EDGE_LANGUAGE` | `en` | `en` or `pt`, for the service's own messages |
 
+On a small machine, start the release with `RELEASE_MODE=interactive`. Code is then loaded when it is first used. In our end-to-end run that took resident memory from 171 MB to 84 MB, and the peak from 244 MB to 149 MB, with the same checks passing.
+
 The service trusts `X-Real-IP`, so it has to sit behind a proxy that sets it:
 
 ```nginx
