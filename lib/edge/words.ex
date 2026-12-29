@@ -8,12 +8,14 @@ defmodule Edge.Words do
     "en" => %{
       attempts: "Too many wrong passwords. Wait a few minutes and try again.",
       busy: "Many people are logging in right now. Try again in a few seconds.",
-      database: "The server is coming back. Try again in a few seconds."
+      database: "The server is coming back. Try again in a few seconds.",
+      outdated: "The game was updated. Reload the page to go on."
     },
     "pt" => %{
       attempts: "Muitas tentativas com a senha errada. Espere alguns minutos e tente de novo.",
       busy: "Muita gente está entrando agora. Tente de novo em alguns segundos.",
-      database: "O servidor está voltando. Tente de novo em alguns segundos."
+      database: "O servidor está voltando. Tente de novo em alguns segundos.",
+      outdated: "O jogo foi atualizado. Recarregue a página para continuar."
     }
   }
 

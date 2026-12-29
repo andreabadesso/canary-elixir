@@ -119,6 +119,8 @@ defmodule FakeAtlas do
             {266, "buy", 50},
             {3577, "buy", 5},
             {3447, "buy", 3},
+            {3351, "buy", 580},
+            {3353, "buy", 120},
             {3264, "sell", 25},
             {284, "sell", 5}
           ],
@@ -130,6 +132,8 @@ defmodule FakeAtlas do
       items:
         {[
            {"266", "health potion"},
+           {"3351", "steel helmet"},
+           {"3353", "soldier helmet"},
            {"236", "strong health potion"},
            {"268", "mana potion"},
            {"3577", "meat"},
@@ -152,7 +156,12 @@ defmodule FakeAtlas do
               spell.("exori flam", 14, 20),
               spell.("exori tera", 13, 20)
             ] ++
-              [spell.("exura ico", 8, 40), spell.("exori ico", 16, 30), spell.("exura vita", 30, 160)]}
+              [
+                spell.("exura ico", 8, 40),
+                spell.("exori ico", 16, 30),
+                spell.("exura vita", 30, 160),
+                spell.("exori", 35, 115)
+              ]}
          ]},
       bestiary: [
         monster.("Rat", 15, true, [], 8),
@@ -321,8 +330,23 @@ defmodule FakeWorld do
     }
 
     packet = if state.hello, do: Map.put(packet, "hello", true), else: packet
-    commands = packet |> Agents.Link.receive_packet(5_000) |> JSON.encode!() |> JSON.decode!()
-    {:noreply, Enum.reduce(commands, %{state | results: [], events: [], gone: [], calls: [], hello: false}, &obey/2)}
+
+    case deliver(packet) do
+      # The same is said again with the next one.
+      :nobody ->
+        {:noreply, state}
+
+      commands ->
+        {:noreply,
+         Enum.reduce(commands, %{state | results: [], events: [], gone: [], calls: [], hello: false}, &obey/2)}
+    end
+  end
+
+  # The world goes on while the service starts again, and so does this one.
+  defp deliver(packet) do
+    packet |> Agents.Link.receive_packet(5_000) |> JSON.encode!() |> JSON.decode!()
+  catch
+    :exit, _ -> :nobody
   end
 
   defp tell(state, name, event) do
@@ -454,10 +478,20 @@ defmodule FakeWorld do
     end
   end
 
+  # A bigger bag, and what else does not matter to anybody.
+  defp act("provide", %{"id" => id, "bag" => [], "gear" => %{"backpack" => _}}, _, state) do
+    {name, _} = Enum.find(state.bodies, fn {_, body} -> body["id"] == id end)
+    {true, update_in(state.bodies[name], &Map.merge(&1, %{"slots" => 20, "pack" => "Backpack"}))}
+  end
+
   defp act("provide", %{"id" => id, "bag" => bag}, _, state) do
     {name, _} = Enum.find(state.bodies, fn {_, body} -> body["id"] == id end)
     # The arrows are for a quiver, which only an archer has.
     things = for %{"id" => id, "count" => count} = item <- bag, !item["quiver"], into: %{}, do: {id, count}
+    %{"bag" => has} = body = state.bodies[name]
+    free = (body["slots"] || 20) - Enum.count(has, fn {_, count} -> count > 0 end)
+    {known, new} = Enum.split_with(things, fn {id, _} -> Map.get(has, id, 0) > 0 end)
+    things = Map.new(known ++ Enum.take(new, max(free, 0)))
     {true, update_in(state.bodies[name]["bag"], &Map.merge(&1, things, fn _, has, new -> max(has, new) end))}
   end
 
@@ -502,9 +536,12 @@ defmodule FakeWorld do
       236 => "strong health potion",
       3577 => "meat",
       3264 => "sword",
+      3457 => "shovel",
       3447 => "arrow",
       3066 => "Snakebite Rod",
-      3282 => "Morning Star"
+      3282 => "Morning Star",
+      3277 => "spear",
+      3350 => "bow"
     }
 
     names = Map.merge(Atlas.shared().lore.items, names)
@@ -517,7 +554,8 @@ defmodule FakeWorld do
     arrows = if loaded > 0, do: [%{"id" => 3447, "name" => "arrow", "count" => loaded}], else: []
     worn = if worn["right_hand"], do: put_in(worn["right_hand"]["items"], arrows), else: worn
     slots = state.bodies[who]["slots"] || 20
-    pack = %{"id" => 1, "name" => "Backpack", "count" => 1, "capacity" => slots, "items" => items}
+    pack = state.bodies[who]["pack"] || "Backpack"
+    pack = %{"id" => 1, "name" => pack, "count" => 1, "capacity" => slots, "items" => items}
     # An empty table comes as a list.
     equipment = if worn == %{} and items == [], do: [], else: Map.put(worn, "backpack", pack)
     {%{"equipment" => equipment}, state}
@@ -536,17 +574,23 @@ defmodule FakeWorld do
 
   # What was in the hand lands in the bag.
   defp act("move", %{"item" => %{"id" => id}, "to" => %{"slot" => "left_hand" = slot}}, who, state)
-       when id in [3066, 3282] do
-    names = %{3066 => "Snakebite Rod", 3282 => "Morning Star"}
+       when id in [3066, 3282, 3277, 3350] do
+    names = %{3066 => "Snakebite Rod", 3282 => "Morning Star", 3277 => "Spear", 3350 => "Bow"}
     %{"worn" => worn, "bag" => bag} = state.bodies[who]
     old = for {one, name} <- names, name == worn[slot], into: %{}, do: {one, 1}
     bag = bag |> Map.update!(id, &(&1 - 1)) |> Map.merge(old)
     {true, update_in(state.bodies[who], &%{&1 | "worn" => Map.put(worn, slot, names[id]), "bag" => bag})}
   end
 
-  # Tokens and flasks can be thrown down.
+  # Nobody buys the thing with this number, and it is heavy.
+  defp act("move", %{"item" => %{"id" => 999}, "to" => %{"x" => _}, "count" => count}, who, state) do
+    drop = &%{&1 | "bag" => Map.update!(&1["bag"], 999, fn has -> has - count end), "cap" => &1["cap"] + 60 * count}
+    {true, update_in(state.bodies[who], drop)}
+  end
+
+  # Tokens, flasks, meat and spears can be thrown down.
   defp act("move", %{"item" => %{"id" => id}, "to" => %{"x" => _}, "count" => count}, who, state)
-       when id in [6526, 283, 284, 285, 3282],
+       when id in [6526, 283, 284, 285, 3282, 3577, 3277],
        do: {true, update_in(state.bodies[who]["bag"][id], &(&1 - min(count, 100)))}
 
   defp act("say", %{"mode" => "npc", "text" => "trade"}, who, state) do

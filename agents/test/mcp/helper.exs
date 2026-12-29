@@ -76,7 +76,7 @@ defmodule Agents.McpCase do
       {"rope", {108, 104, 7}, {108, 105, 6}}
     ]
 
-    FakeAtlas.share(links: links, people: [{"Naji", "banker", {103, 98, 7}}])
+    FakeAtlas.share(links: links, people: [{"Naji", "banker", {103, 98, 7}}, {"Luna", nil, {118, 126, 7}}])
   end
 
   setup context do

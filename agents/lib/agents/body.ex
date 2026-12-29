@@ -386,6 +386,7 @@ defmodule Agents.Body do
     inside = item["items"] || []
     # The world says how much goes into those it wears.
     one = if slots = item["capacity"], do: Map.put(one, :free, slots - length(inside)), else: one
+    one = if inside != [], do: Map.put(one, :holds, length(inside)), else: one
     [one | Enum.flat_map(inside, &flat/1)]
   end
 

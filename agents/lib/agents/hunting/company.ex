@@ -305,8 +305,18 @@ defmodule Agents.Hunting.Company do
           Enum.find_value(here, &Senses.creature(&1.me, id)) || Enum.find_value(here, &led(&1.me["lead"], id))
       end
 
-    if seen, do: locate(company, Spot.at(seen), now), else: company
+    if seen, do: company |> hurry(Spot.at(seen), now) |> locate(Spot.at(seen), now), else: company
   end
+
+  # Nobody walks that far between two looks: it was a teleport or a boat, and looking for
+  # the way on foot would leave the leader alone for as long as that takes.
+  defp hurry(%{leader_at: {x, y, z}} = company, {to_x, to_y, to_z}, now) do
+    if gap({x, y}, {to_x, to_y}) > if(z == to_z, do: 13, else: 3) and now - company.leader_seen_at < @lost,
+      do: update_in(company.members, fn all -> Enum.map(all, &%{&1 | strayed: now - @lost - 1}) end),
+      else: company
+  end
+
+  defp hurry(company, _, _), do: company
 
   defp led(%{"id" => id} = lead, id), do: lead
   defp led(_, _), do: nil

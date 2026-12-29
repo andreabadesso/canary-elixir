@@ -72,7 +72,7 @@ defmodule Agents.Hunting.Arsenal do
       :wave,
       0,
       rows.([1, 1, 1, 1, 1, 1, 1]),
-      {:magic, 4, 0, 7, 0}
+      {:magic_base, 155}
     ),
     spell.("exevo vis lux", [:mage], 23, 40, 4, :energy, :wave, 0, rows.([1, 1, 1, 1]), {:magic, 1.8, 11, 3, 19}),
     spell.(
@@ -87,23 +87,23 @@ defmodule Agents.Hunting.Arsenal do
       rows.([1, 3, 3, 3]),
       {:magic, 2.8, 16, 4.4, 28}
     ),
-    spell.("exori amp vis", [:mage], 55, 60, 8, :energy, :bolt, 4, here, {:magic, 2.2, 12, 3.4, 21}),
+    spell.("exori amp vis", [:mage], 55, 60, 8, :energy, :bolt, 7, here, {:magic_base, 110}),
     spell.("exori mort", [:mage], 16, 20, 2, :death, :bolt, 3, here, strike),
     spell.("exori flam", [:mage], 14, 20, 2, :fire, :bolt, 3, here, strike),
     spell.("exori vis", [:mage], 12, 20, 2, :energy, :bolt, 3, here, strike),
     spell.("exevo tera hur", [:druid], 38, 170, 4, :earth, :wave, 0, rows.([1, 3, 3, 3]), {:magic, 3.5, 0, 7, 0}),
-    spell.("exevo gran frigo hur", [:druid], 40, 170, 8, :ice, :wave, 0, rows.([3, 3]), {:magic, 4.5, 20, 7.6, 48}),
+    spell.("exevo gran frigo hur", [:druid], 40, 170, 4, :ice, :wave, 0, rows.([3, 3, 3]), {:magic_base, 140}),
     spell.("exevo frigo hur", [:druid], 18, 25, 4, :ice, :wave, 0, rows.([3, 3, 5]), {:magic, 0.81, 4, 2, 12}),
     spell.("exori frigo", [:mage, :druid], 15, 20, 2, :ice, :bolt, 3, here, strike),
     spell.("exori tera", [:mage, :druid], 13, 20, 2, :earth, :bolt, 3, here, strike),
-    spell.("exori", [:knight], 35, 115, 4, :physical, :around, 0, around, {:swing, 1, 0.5, 1.5, 1.1}),
-    spell.("exori gran", [:knight], 90, 340, 6, :physical, :around, 0, around, {:swing, 2, 1.1, 3, 1.1}),
-    spell.("exori mas", [:knight], 33, 160, 8, :physical, :around, 0, ball, {:swing, 1, 0.5, 1.1, 1.28}),
-    spell.("exori ico", [:knight], 16, 30, 6, :physical, :bolt, 1, here, :brutal),
-    spell.("exori hur", [:knight], 28, 40, 6, :physical, :bolt, 5, here, :throw),
-    spell.("exori mas pug", [:monk], 35, 110, 4, :physical, :around, 0, around, {:fist, 58.5, 71.5}),
-    spell.("exori pug", [:monk], 14, 30, 4, :physical, :bolt, 1, here, {:fist, 72, 88}),
-    spell.("exevo mas san", [:paladin], 50, 160, 4, :holy, :around, 0, ball, {:magic, 4, 0, 6, 0}),
+    spell.("exori", [:knight], 35, 125, 4, :physical, :around, 0, around, {:skill_base, 44}),
+    spell.("exori gran", [:knight], 90, 360, 6, :physical, :around, 0, around, {:skill_base, 92}),
+    spell.("exori mas", [:knight], 33, 200, 8, :physical, :around, 0, ball, {:skill_base, 32}),
+    spell.("exori ico", [:knight], 16, 30, 6, :physical, :bolt, 1, here, {:skill_base, 39}),
+    spell.("exori hur", [:knight], 28, 40, 6, :physical, :bolt, 5, here, {:skill_base, 32}),
+    spell.("exori mas pug", [:monk], 35, 110, 4, :physical, :around, 0, around, {:skill_base, 55}),
+    spell.("exori pug", [:monk], 14, 30, 4, :physical, :bolt, 1, here, {:skill_base, 50}),
+    spell.("exevo mas san", [:paladin], 50, 160, 4, :holy, :around, 0, ball, {:magic_base, 150}),
     spell.("exori san", [:paladin], 40, 20, 2, :holy, :bolt, 4, here, {:magic, 1.79, 11, 3, 18}),
     spell.("exori con", [:paladin], 23, 25, 2, :physical, :bolt, 7, here, :spear),
     rune.("sudden death rune", 45, 162, :death, :bolt, here, {:magic, 4.605, 28, 7.395, 46}),
@@ -170,21 +170,13 @@ defmodule Agents.Hunting.Arsenal do
   def power({:magic, low, low_plus, high, high_plus}, level, magic, _),
     do: {level / 5 + magic * low + low_plus, level / 5 + magic * high + high_plus}
 
-  def power({:swing, weight, low, high, factor}, level, skill, attack) do
-    force = skill + weight * attack
-    {(level / 5 + force * low) * factor, (level / 5 + force * high) * factor}
-  end
-
-  def power(:brutal, level, skill, attack),
-    do: {(skill * attack * 0.02 + 4 + level / 5) * 1.28, (skill * attack * 0.04 + 9 + level / 5) * 1.28}
-
-  def power(:throw, level, skill, attack),
-    do: {(level / 5 + (skill + attack) / 3) * 1.28, (level / 5 + skill + attack) * 1.28}
-
-  def power({:fist, low, high}, level, skill, attack),
-    do: {low * (skill / 100) * (attack / 10) + level / 5, high * (skill / 100) * (attack / 10) + level / 5}
+  # The game publishes these as a base power; what is done varies by a tenth around it.
+  def power({:magic_base, base}, level, magic, _), do: around(level / 5 + magic * base / 25 + base / 4)
+  def power({:skill_base, base}, level, skill, attack), do: around(level / 5 + base * (skill / 100) * (attack / 10))
 
   def power(:spear, level, skill, _), do: {level / 5 + (skill + 25) / 3, level / 5 + skill + 25}
+
+  defp around(power), do: {power * 0.9, power * 1.1}
 
   # ---- healing and help
 
@@ -195,11 +187,12 @@ defmodule Agents.Hunting.Arsenal do
     mage: [vita, gran],
     druid: [vita, gran],
     paladin: [%{words: "exura san", level: 35, mana: 160, power: {:magic, 7.22, 44, 12.79, 79}}, gran],
-    knight: [%{words: "exura ico", level: 8, mana: 40, power: {:magic, 4, 25, 7.95, 51}}],
+    # It grows with the shielding, too, which nobody asks for here: 80 is taken for granted.
+    knight: [%{words: "exura ico", level: 8, mana: 60, rest: 2050, power: {:magic, 14.49, 115.92, 17.71, 141.68}}],
     monk: [gran]
   }
   def heals(role), do: Map.fetch!(@heals, role)
-  def friend_heal, do: %{words: "exura sio", level: 18, mana: 120, range: 7, power: {:magic, 10, 3, 14, 5}}
+  def friend_heal, do: %{words: "exura sio", level: 18, mana: 120, range: 7, power: {:magic_base, 260}}
 
   def haste(role) when role in [:mage, :druid], do: %{words: "utani gran hur", mana: 100, factor: 1.7}
   def haste(_), do: %{words: "utani hur", mana: 60, factor: 1.3}

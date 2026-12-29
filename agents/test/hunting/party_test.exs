@@ -315,6 +315,24 @@ defmodule Agents.Hunting.PartyTest do
     assert report().autopilot == nil
   end
 
+  test "comes at once when the leader went through a teleport", %{world: world} do
+    wish(world, "")
+    full(world)
+    names = Enum.map(members(), & &1.name)
+    known = length(FakeWorld.orders(world))
+    # Out of sight: the party tells where.
+    leader(world, &Map.merge(&1, %{"x" => 130, "y" => 128}))
+    there = %{"id" => 900, "x" => 130, "y" => 128, "z" => 7}
+    for name <- names, do: FakeWorld.change(world, name, &Map.put(&1, "lead", there))
+
+    called = fn ->
+      for %{"op" => "muster", "args" => args} <- Enum.drop(FakeWorld.orders(world), known), do: args["id"]
+    end
+
+    # Whoever looks for the way on foot takes seven seconds to give up.
+    until("all three", 3_000, fn -> length(Enum.uniq(called.())) == 3 end)
+  end
+
   test "goes home when the leader is gone, though a companion leads the party then", %{world: world} do
     wish(world, "")
     full(world)

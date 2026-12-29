@@ -89,6 +89,27 @@ local function execute(command)
 	end
 end
 
+-- Whether the gateway has been silent for too long to ask it for something.
+local function isAway()
+	return systemTime() - link.lastContact > RETRY_MS * 3
+end
+
+-- What players asked for goes again with the next request when one fails. After a while
+-- they are told instead: nobody wants a party minutes later.
+local function giveBack(calls)
+	local away = isAway()
+	for i = #calls, 1, -1 do
+		if away then
+			local player = Player(calls[i].id)
+			if player then
+				player:sendTextMessage(MESSAGE_EVENT_ADVANCE, AgentLatin("O serviço dos personagens está fora do ar agora. Tente de novo daqui a pouco."))
+			end
+		else
+			table.insert(link.calls, 1, calls[i])
+		end
+	end
+end
+
 local function receive()
 	while link.inFlight[1] do
 		local request = link.inFlight[1]
@@ -108,6 +129,7 @@ local function receive()
 			end
 		else
 			link.pausedUntil = systemTime() + RETRY_MS
+			giveBack(request.calls or {}) -- none when asked before a reload
 		end
 	end
 end
@@ -137,15 +159,18 @@ local function send()
 		end
 		body.states = states
 	end
-	if #link.calls > 0 then
-		body.calls = link.calls
+	local calls = link.calls
+	if #calls > 0 then
+		body.calls = calls
 		link.calls = {}
 	end
 	link.results = {}
 	link.hello = false
 	local id = HttpClient.request("POST", GATEWAY .. "/bridge", Json.encode(body), REQUEST_TIMEOUT_MS)
 	if id then
-		link.inFlight[#link.inFlight + 1] = { id = id }
+		link.inFlight[#link.inFlight + 1] = { id = id, calls = calls }
+	else
+		giveBack(calls)
 	end
 end
 
@@ -192,7 +217,7 @@ end
 
 -- Other scripts hand over what a player asked for. False: nobody is listening.
 function AgentBridge.ask(op, player, details)
-	if not key or systemTime() - link.lastContact > RETRY_MS * 3 then
+	if not key or isAway() then
 		return false
 	end
 	local pos = player:getPosition()
@@ -214,7 +239,7 @@ function party.onSay(player, words, param)
 		return true
 	end
 	link.called[player:getGuid()] = now
-	if systemTime() - link.lastContact > RETRY_MS * 3 then
+	if isAway() then
 		player:sendTextMessage(MESSAGE_EVENT_ADVANCE, AgentLatin("[Party] Os companheiros estão fora do ar agora. Tente de novo daqui a pouco."))
 		return true
 	end

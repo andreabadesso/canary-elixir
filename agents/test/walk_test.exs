@@ -1,7 +1,7 @@
 defmodule Agents.WalkTest do
   use ExUnit.Case
   import Eventually
-  alias Agents.{Acts, Body, Club, Guide, Hunt, Shop, Spot, Tidy, Walk}
+  alias Agents.{Acts, Body, Club, Guide, Hunt, Shop, Spear, Spot, Tidy, Walk}
 
   @name "Zeca Trovao"
   setup_all do: FakeAtlas.share()
@@ -341,6 +341,26 @@ defmodule Agents.WalkTest do
     Task.Supervisor.terminate_child(Agents.Tasks, hunt.pid)
   end
 
+  test "fights on among many who leave it no way out, and turns away once there is one", %{world: world} do
+    FakeWorld.change(world, @name, &%{&1 | "bag" => %{266 => 5}})
+    hunt = Task.Supervisor.async_nolink(Agents.Tasks, fn -> Hunt.run(@name, {118, 104, 7}, 30, []) end)
+    until("the hunting ground", 20_000, fn -> elem(at(world), 0) >= 115 end)
+    Process.sleep(1_500)
+    {x, y, _} = at(world)
+    FakeWorld.change(world, @name, &%{&1 | "hp" => 160, "mana" => 0})
+    around = for dx <- -1..1, dy <- -1..1, {dx, dy} != {0, 0}, do: {x + dx, y + dy}
+    brutes = for {spot, id} <- Enum.with_index(around, 1), do: Map.put(FakeWorld.brute(id, spot), "tough", true)
+    FakeWorld.change(world, &%{&1 | creatures: brutes})
+    until("a fight", fn -> Body.see(@name)["target"] != nil end)
+    before = length(FakeWorld.did(world, "stop"))
+    Process.sleep(3_000)
+    assert length(FakeWorld.did(world, "stop")) == before
+    assert at(world) == {x, y, 7}
+    FakeWorld.change(world, &%{&1 | creatures: Enum.take(brutes, 2)})
+    until("a safe distance", 15_000, fn -> Spot.distance(at(world), {x, y, 7}) >= 14 end)
+    Task.Supervisor.terminate_child(Agents.Tasks, hunt.pid)
+  end
+
   test "buys potions when there are none left, and throws away what nobody buys", %{world: world} do
     FakeWorld.change(world, &%{&1 | creatures: [@merchant]})
     FakeWorld.change(world, @name, &%{&1 | "bag" => %{6526 => 100, 3577 => 5}, "gold" => 1_000})
@@ -355,6 +375,33 @@ defmodule Agents.WalkTest do
     FakeWorld.change(world, @name, &put_in(&1["bag"][6526], 100))
     until("a tidy bag", 20_000, fn -> FakeWorld.body(world, @name)["bag"][6526] == 0 end)
     Task.Supervisor.terminate_child(Agents.Tasks, hunt.pid)
+  end
+
+  test "throws down the meat that is too much, and nothing else", %{world: world} do
+    FakeWorld.change(world, @name, &%{&1 | "bag" => %{3577 => 60, 268 => 4}})
+    until("the meat", fn -> Acts.count(Body.look_in_bags(@name), 3577) == 60 end)
+    assert Tidy.untidy?(Body.see(@name))
+    assert Acts.count(Tidy.tidy(@name), 3577) == 15
+    refute Tidy.untidy?(Body.see(@name))
+    assert FakeWorld.body(world, @name)["bag"][268] == 4
+  end
+
+  test "sells to the merchant of that name, not to somebody whose name has it in it", %{world: world} do
+    FakeAtlas.share(people: [{"Luna", nil, {118, 126, 7}}])
+    on_exit(fn -> FakeAtlas.share() end)
+    # Galuna is nearer, and in view.
+    person = fn id, name, x, y -> %{@merchant | "id" => id, "name" => name, "x" => x, "y" => y} end
+    FakeWorld.change(world, &%{&1 | creatures: [person.(801, "Galuna", 112, 120), person.(802, "Luna", 118, 126)]})
+    FakeWorld.change(world, @name, &%{&1 | "bag" => %{3264 => 3}, "pos" => %{"x" => 111, "y" => 119, "z" => 7}})
+    until("the sword", fn -> Acts.count(Body.look_in_bags(@name), 3264) == 3 end)
+    Shop.sell(@name, "Luna", ["sword"])
+    assert Spot.distance(at(world), {118, 126, 7}) <= 3
+    # Where there is no other, part of the name will do.
+    FakeAtlas.share()
+    FakeWorld.change(world, &%{&1 | creatures: [person.(801, "Galuna", 112, 120)]})
+    until("Galuna alone", fn -> match?([%{"id" => 801}], Body.see(@name)["creatures"]) end)
+    Shop.sell(@name, "Luna", ["sword"])
+    assert Spot.distance(at(world), {112, 120, 7}) <= 3
   end
 
   test "makes room for gold in a full bag, by the tokens first and by the fewest flasks", %{world: world} do
@@ -443,6 +490,17 @@ defmodule Agents.WalkTest do
     assert %{"worn" => %{"left_hand" => "Snakebite Rod"}, "bag" => %{3282 => 0}} = FakeWorld.body(world, @name)
   end
 
+  test "without mana a mage throws loot away for the club, but only when there is no free slot", %{world: world} do
+    full = %{266 => 20, 999 => 1, 3457 => 1}
+    drained = Map.merge(@druid, %{"mana" => 0, "bag" => full, "slots" => 3})
+    FakeWorld.change(world, @name, &Map.merge(&1, drained))
+    until("the full bag", fn -> Tidy.full?(Body.look_in_bags(@name)) and Body.see(@name)["vocation"] == "Druid" end)
+    Club.take_up(@name)
+    assert Club.held?(Body.look_in_bags(@name))
+    # What is no loot stays: the potions and the shovel.
+    assert %{266 => 20, 999 => 0, 3457 => 1, 3066 => 1} = FakeWorld.body(world, @name)["bag"]
+  end
+
   test "a hunt with a wand ends when there is neither mana nor money", %{world: world} do
     spent = %{"worn" => %{"left_hand" => "Snakebite Rod"}, "mana" => 0, "gold" => 0, "bank" => 0}
     FakeWorld.change(world, @name, &Map.merge(&1, spent))
@@ -473,6 +531,17 @@ defmodule Agents.WalkTest do
     Task.Supervisor.terminate_child(Agents.Tasks, hunt.pid)
   end
 
+  test "throws away what nobody buys when it is too heavy to hunt with, and nothing else", %{world: world} do
+    FakeWorld.change(world, &%{&1 | creatures: [@merchant]})
+    FakeWorld.change(world, @name, &%{&1 | "bag" => %{999 => 2, 268 => 4}, "cap" => 5})
+    hunt = Task.Supervisor.async_nolink(Agents.Tasks, fn -> Hunt.run(@name, {118, 104, 7}, 30, []) end)
+    until("the weight off", 40_000, fn -> FakeWorld.body(world, @name)["bag"][999] == 0 end)
+    until("the hunting ground", 40_000, fn -> elem(at(world), 0) >= 115 end)
+    assert Process.alive?(hunt.pid)
+    assert %{268 => 4} = FakeWorld.body(world, @name)["bag"]
+    Task.Supervisor.terminate_child(Agents.Tasks, hunt.pid)
+  end
+
   @archer %{"left_hand" => "Bow", "right_hand" => "Blue Quiver"}
   defp archer(world, more), do: FakeWorld.change(world, @name, &Map.merge(&1, Map.put(more, "worn", @archer)))
 
@@ -497,6 +566,26 @@ defmodule Agents.WalkTest do
     FakeWorld.change(world, @name, &%{&1 | "quiver" => 0})
     until("the rest", 25_000, fn -> arrows(world) == {50, 0} end)
     Task.Supervisor.terminate_child(Agents.Tasks, hunt.pid)
+  end
+
+  test "a paladin keeps a few spears, and nobody else does", %{world: world} do
+    archer(world, %{"vocation" => "Paladin", "bag" => %{3277 => 27}})
+    until("the spears", fn -> Acts.count(Body.look_in_bags(@name), 3277) == 27 end)
+    assert Acts.count(Tidy.tidy(@name), 3277) == 8
+    assert Spear.kept(Body.see(@name)) == ["spear"] and Spear.kept(%{"vocation" => "Knight"}) == []
+    refute Tidy.untidy?(Body.see(@name))
+  end
+
+  test "without arrows a paladin throws the spears it has, until there are arrows again", %{world: world} do
+    archer(world, %{"vocation" => "Paladin", "bag" => %{3277 => 9, 268 => 4}})
+    until("the bow", fn -> Body.look_in_bags(@name)["quiver"] == 0 end)
+    me = Spear.take_up(@name, Spear.put_away(@name, Body.see(@name)))
+    assert "spear" in me["worn"] and Spear.bows(me) == ["bow"] and Spear.ammunition(me) == "arrow"
+    assert Spear.put_away(@name, me) == me
+    FakeWorld.change(world, @name, &put_in(&1["bag"][3447], 20))
+    until("the arrows", fn -> Acts.count(Body.look_in_bags(@name), "arrow") == 20 end)
+    me = Spear.take_up(@name, Spear.put_away(@name, Body.see(@name)))
+    assert "bow" in me["worn"] and not Spear.held?(me)
   end
 
   test "with nothing to shoot the reflexes cast, and the hunt does not cast on top of it", %{world: world} do

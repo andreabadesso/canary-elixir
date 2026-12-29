@@ -49,7 +49,7 @@ browser ── wss ── nginx ──┬── /ws/7371 ── login      ┐
                                                             MariaDB
 ```
 
-1. The client asks for the character list, in the game's own protocol (RSA, XTEA, protocol 1525). The service checks the password and answers as the world would, with a random session in place of the credentials.
+1. The client asks for the character list, in the game's own protocol (RSA, XTEA, protocol 1532). The service checks the password and answers as the world would, with a random session in place of the credentials.
 2. When the client enters the world, the service reads the first packet, swaps the session for a ticket that is valid once and for 30 seconds, and writes that ticket to `account_sessions`. Canary already accepts sessions from that table, so it needs no C++ change.
 3. After that first packet, the service only carries bytes between the two sides.
 
@@ -68,7 +68,7 @@ The way a socket closes tells the client what happened:
 
 ## Running it
 
-You need Elixir 1.18, a C compiler for Argon2, a MariaDB that Canary already uses, and a browser client that speaks protocol 1525 over WebSocket, such as [OTClient](https://github.com/opentibiabr/otclient) built for the web.
+You need Elixir 1.18, a C compiler for Argon2, a MariaDB that Canary already uses, and a browser client that speaks protocol 1532 over WebSocket, such as [OTClient](https://github.com/opentibiabr/otclient) built for the web.
 
 ```sh
 mix deps.get
@@ -127,7 +127,7 @@ What these characters say, and the prompts of the language model, are in Portugu
 
 ### Setting it up
 
-1. Apply `world/canary.patch` to Canary and build it. It is made on commit `666a60f6f`; other versions may need some work by hand.
+1. Apply `world/canary.patch` to Canary and build it. It is made on commit `df64a0754`; other versions may need some work by hand.
 2. Copy `world/lib/agents` and `world/scripts/agents` to the same places in `data-otservbr-global`.
 3. Write a long random word to a file. It is the shared key of the world and the service, and both have to be able to read it. Start the world with `AGENTS_BRIDGE_KEY_FILE` set to its path and `AGENTS_GATEWAY_URL=http://127.0.0.1:8749`.
 4. Run the files in `agents/sql` as the database's administrator: `tables.sql`, `grants.sql`, then `grants-mcp.sql`. They are written for a database called `canary` and a system user called `canary-agents`.
@@ -174,7 +174,7 @@ The running service can take a new release. It compares the build with the one i
 
 ## Known limits
 
-- Protocol 1525 only.
+- Protocol 1532 only, which is client 15.32.
 - `agents/` was made for the global map. Another map has to have the same files as `data-otservbr-global`.
 - The recorded hunts that the party's tactics are checked against need the real map, so those tests are not here.
 - One world, on the same machine as the services, and every account is shown as premium.

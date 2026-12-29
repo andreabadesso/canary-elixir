@@ -326,14 +326,19 @@ defmodule Agents.Hunting.Brain do
 
     friend = hurt_friend(brain, unit, scene)
 
-    order =
+    {order, rest} =
       cond do
-        spell && (friend == nil or health < friend.soon) -> %{by: unit.id, do: :cast, words: spell.words}
-        friend -> %{by: unit.id, do: :cast, words: Arsenal.friend_heal().words, friend: friend.id}
-        true -> nil
+        spell && (friend == nil or health < friend.soon) ->
+          {%{by: unit.id, do: :cast, words: spell.words}, spell[:rest] || @heal_ms}
+
+        friend ->
+          {%{by: unit.id, do: :cast, words: Arsenal.friend_heal().words, friend: friend.id}, @heal_ms}
+
+        true ->
+          {nil, 0}
       end
 
-    if order, do: {[order | orders], busy(brain, unit, %{heal: now + @heal_ms})}, else: state
+    if order, do: {[order | orders], busy(brain, unit, %{heal: now + rest})}, else: state
   end
 
   # Judged by the health left after the next second of blows, not by what it is now.

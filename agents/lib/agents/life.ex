@@ -22,6 +22,7 @@ defmodule Agents.Life do
     Memory,
     Model,
     Outfit,
+    Spear,
     Spot,
     Talk,
     Tidy,
@@ -48,6 +49,8 @@ defmodule Agents.Life do
   @same_place 3
   # What ends sooner came to nothing.
   @no_hunt 10_000
+  # Whoever is on the same tile for so long is stuck, whatever it believes to be doing.
+  @rooted 10 * 60_000
 
   @doc "`place` counts from 0; whoever does not play (`plays: false`) only goes home when found in the world."
   def start_link(options), do: GenServer.start_link(__MODULE__, options)
@@ -148,7 +151,7 @@ defmodule Agents.Life do
 
       :too_dangerous ->
         Logger.info("[players] #{state.name} turned back on the way to a hunt")
-        state |> avoid() |> rest()
+        state |> avoid() |> rest() |> start(:flee, fn -> flee(state.name) end)
 
       # Every walk of this hunt ended at the same place.
       :stuck ->
@@ -162,7 +165,12 @@ defmodule Agents.Life do
         %{state | failures: 0}
 
       :normal ->
-        if Clock.now() - state.began < @no_hunt, do: rest(state), else: %{state | failures: 0}
+        if Clock.now() - state.began < @no_hunt do
+          Logger.info("[players] #{state.name} ended #{what} at once")
+          rest(state)
+        else
+          %{state | failures: 0}
+        end
 
       reason ->
         if away?(reason) do
@@ -212,8 +220,13 @@ defmodule Agents.Life do
         with :ok <- Body.enter(state.name),
              do: live(if(present, do: state, else: %{state | seen: Body.last(state.name)}))
 
-      present && !Acts.foe(present, 20) ->
+      present && (present["pz"] || (!fighting?(present) && !Acts.foe(present, 20))) ->
         with {:ok, _} <- Body.leave(state.name, false), do: state
+
+      # Nobody may leave during a fight or beside a monster, and in the middle of a hunt that
+      # does not end by itself.
+      present != nil and (doing?(state, :hunt) or (state.routine == nil and Clock.now() >= state.rest_until)) ->
+        escape(state)
 
       true ->
         state
@@ -251,15 +264,47 @@ defmodule Agents.Life do
     lines = Enum.filter(news, &for_me?(&1, me))
     now = Clock.now()
 
+    rooted? = rooted?(me, now)
+
     cond do
       lines != [] -> converse(state, me, lines)
       now < state.chat_until -> state
+      rooted? and not doing?(state, :follow) -> state |> tell_rooted(now) |> stop() |> hunt()
       doing?(state, :chat) or (doing?(state, :follow) and now > state.follow_until) -> state |> stop() |> hunt()
       state.routine == nil and Hunt.helpless(me) != nil -> escape(state)
       state.routine != nil or now < state.rest_until -> state
       true -> hunt(state)
     end
   end
+
+  # Since when it is on this tile is no part of the state: a new build can begin with it.
+  defp rooted?(me, now) do
+    here = Spot.at(me["pos"])
+
+    {there, since} = Process.get(:stands, {nil, now})
+    rooted? = there == here and now - since >= @rooted
+    if there != here or rooted?, do: Process.put(:stands, {here, now})
+    rooted?
+  end
+
+  defp tell_rooted(state, now) do
+    doing =
+      case state.routine do
+        nil ->
+          "nothing, resting #{max(0, div(state.rest_until - now, 1000))} s after #{state.failures} failures"
+
+        {what, pid} ->
+          stack = with {_, stack} <- Process.info(pid, :current_stacktrace), do: stack
+          where = for {module, name, arity, _} <- stack || [], do: Exception.format_mfa(module, name, arity)
+          "#{what} for #{div(now - state.began, 1000)} s, in #{Enum.join(where, " < ")}"
+      end
+
+    Logger.warning("[players] #{state.name} stood on one tile for #{div(@rooted, 60_000)} minutes, doing #{doing}")
+    state
+  end
+
+  # The world lets nobody leave for a minute after a blow, whatever is in sight by then.
+  defp fighting?(me), do: "in_fight" in me["conditions"]
 
   defp escape(%{name: name} = state) do
     state = if state.failures > 1, do: provide(state), else: state
@@ -317,6 +362,7 @@ defmodule Agents.Life do
 
     case if(destitute?, do: easiest(hunts), else: Deadly.choose(hunts, deadly, state.place)) do
       nil ->
+        Logger.info("[players] #{state.name} finds nothing to hunt")
         %{state | rest_until: Clock.now() + @nowhere_to_hunt}
 
       # To the temple, until there are new things.
@@ -341,11 +387,15 @@ defmodule Agents.Life do
   defp deadly({at, before}, deaths) when deaths > before, do: Deadly.add([], at, Clock.wall())
   defp deadly(_, _), do: []
 
+  @bag "bag"
+
   # On arrival and after every death, until the world says yes: without weapon, rope or shovel there is no hunt.
   # And for whoever has nothing left, as he would only have to die to get it: without money
   # to change that, or with some that he cannot get to a shop.
   defp provide(state) do
     me = Body.look_in_bags(state.name)
+    # The bag of the first day has eight slots. Full of loot it has none left for potions.
+    if @bag in me["worn"], do: Link.order("provide", %{id: me["id"], gear: Outfit.pack(), bag: []})
     lost? = Outfit.destitute?(me) or (state.failures > 0 and (Arms.empty?(me) or Club.spent?(me)))
     relief? = lost? and Clock.now() - state.provided_at >= @relief
     if me["deaths"] == state.provided and not relief?, do: state, else: provide(state, me)
@@ -375,6 +425,7 @@ defmodule Agents.Life do
   defp flee(name) do
     # Something may stand in the way.
     Club.take_up(name)
+    Spear.take_up(name, Body.look_in_bags(name))
     with {_, _, _} = temple <- Guide.temple(Body.see(name)["town"]), do: Walk.to(name, temple, reach: 2, fleeing: true)
   end
 

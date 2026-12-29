@@ -5,7 +5,7 @@ defmodule Agents.Club do
   and bare hands do next to nothing. A morning star needs no level and kills one in a
   quarter of a minute. The world gives it; it goes away with the first mana.
   """
-  alias Agents.{Acts, Body, Link, Reflexes, Spot, Tidy}
+  alias Agents.{Acts, Body, Hunt, Link, Reflexes, Spot, Tidy}
 
   @club 3282
   @name "morning star"
@@ -24,11 +24,12 @@ defmodule Agents.Club do
   @doc "Takes the club instead of a wand without mana."
   def take_up(name) do
     if Reflexes.spent?(Body.look_in_bags(name)) do
-      # It needs a free slot.
       me = Tidy.tidy(name)
 
-      if Acts.count(me, @club) == 0,
-        do: Link.order("provide", %{id: me["id"], gear: %{}, bag: [%{id: @club, count: 1}]})
+      if Acts.count(me, @club) == 0 do
+        Hunt.make_room(name)
+        Link.order("provide", %{id: me["id"], gear: %{}, bag: [%{id: @club, count: 1}]})
+      end
 
       hand(name, @club)
     end

@@ -138,6 +138,20 @@ defmodule Agents.SensesTest do
     refute Arms.useless?(me(archer), "Rat")
   end
 
+  test "hits all around it when there are enough of them, and nobody else" do
+    # The lore of the tests has all its spells for druids.
+    around = fn creatures, more -> Arms.sweep(me([vocation: "Druid", level: 35, creatures: creatures] ++ more)) end
+    [first, second, third] = three = for {id, x} <- [{5, 99}, {6, 100}, {7, 101}], do: FakeWorld.rat(id, {x, 101})
+    assert around.(three, mana: 115) == "exori"
+    assert around.(three, mana: 114) == nil
+    assert Arms.sweep(me(vocation: "Druid", level: 34, mana: 115, creatures: three)) == nil
+    assert around.([first, second], mana: 115) == nil
+    assert around.([first, second, FakeWorld.rat(7, {102, 101})], mana: 115) == nil
+    assert around.([first, second, Map.put(third, "master", 1)], mana: 115) == nil
+    assert around.([FakeWorld.person("Aldo", {100, 99}) | three], mana: 115) == nil
+    assert around.([FakeWorld.person("Aldo", {100, 97}) | three], mana: 115) == "exori"
+  end
+
   test "is helpless without a weapon, a spell or the mana for it" do
     druid = [vocation: "Druid", level: 14, worn: ["snakebite rod"]]
     refute Arms.helpless?(me(druid), "Wasp")

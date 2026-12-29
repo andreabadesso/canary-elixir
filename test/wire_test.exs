@@ -12,7 +12,7 @@ defmodule Edge.WireTest do
     secret = options[:secret] || @key <> string(options[:account] || "a@b.c") <> string(options[:password] || "senha")
 
     body =
-      <<options[:opcode] || 1, 10::little-16, options[:version] || 1525::little-16, 0::17*8>> <>
+      <<options[:opcode] || 1, 10::little-16, options[:version] || 1532::little-16, 0::17*8>> <>
         seal(secret) <> "and more"
 
     framed(body, options[:sum] || :erlang.adler32(body))
@@ -22,7 +22,11 @@ defmodule Edge.WireTest do
 
   defp entrance(session, options \\ []) do
     secret = @key <> <<0>> <> string(session) <> string("Fulano de Tal") <> <<123::little-32, 9>>
-    head = <<0x0A, 10::little-16, 1525::little-16, 1525::little-32>> <> string("1525") <> string("hash") <> <<0>>
+
+    head =
+      <<0x0A, 10::little-16, options[:version] || 1532::little-16, 1532::little-32>> <>
+        string("1532") <> string("hash") <> <<0>>
+
     body = head <> (options[:sealed] || seal(secret))
     padding = 7 - rem(byte_size(body), 8)
     body = <<padding, body::binary, 0::size(padding)-unit(8)>>
@@ -71,6 +75,7 @@ defmodule Edge.WireTest do
     test "refuses what is not a login" do
       assert Wire.read_login(login(opcode: 2)) == :error
       assert Wire.read_login(login(version: 860)) == :error
+      assert {:outdated, <<_::binary-size(16)>>} = Wire.read_login(login(version: 1525))
       assert Wire.read_login(login(sum: 1)) == :error
       assert Wire.read_login(<<0, 0>>) == :error
       assert Wire.read_login(<<3::little-16, "abc">>) == :error
@@ -85,7 +90,7 @@ defmodule Edge.WireTest do
     end
 
     test "refuses a block sealed for somebody else" do
-      body = <<1, 10::little-16, 1525::little-16, 0::17*8, 255::8, 0::127*8>>
+      body = <<1, 10::little-16, 1532::little-16, 0::17*8, 255::8, 0::127*8>>
       assert Wire.read_login(framed(body, :erlang.adler32(body))) == :error
     end
 
@@ -122,6 +127,16 @@ defmodule Edge.WireTest do
     test "sends no more characters than fit in the count" do
       list = %{motd: nil, session: "", world: "", host: "", port: 1, names: List.duplicate("A", 300)}
       assert <<0x28, 0, 0, 0x64, 1, 0, 0, 0, 0, 0, 1, 0, 0, 255, _::binary>> = opened(Wire.characters(@key, list))
+    end
+
+    test "tells a page from before an update why it is not let in" do
+      assert Wire.read_entrance(entrance("abc", version: 1525)) == {:outdated, @key}
+      assert Wire.read_entrance(entrance("abc", version: 860)) == :error
+      <<blocks::little-16, 0::32, sealed::binary>> = Wire.dismissal(@key, "Reload.")
+      assert byte_size(sealed) == blocks * 8
+
+      assert opened(<<blocks::little-16, :erlang.adler32(sealed)::little-32, sealed::binary>>) ==
+               <<0x14>> <> string("Reload.") <> <<0>>
     end
   end
 

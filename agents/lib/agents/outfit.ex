@@ -122,6 +122,9 @@ defmodule Agents.Outfit do
     |> Map.put(:backpack, @backpack)
   end
 
+  @doc "Only what to carry things in."
+  def pack, do: %{backpack: @backpack}
+
   @doc "What to have along, for somebody who carries `carried`: rope, shovel, potions, arrows, food."
   def bag(vocation, level, carried) do
     shovel = if Enum.any?(carried, &(&1.id == @light_shovel)), do: [], else: [%{id: @shovel, count: 1}]

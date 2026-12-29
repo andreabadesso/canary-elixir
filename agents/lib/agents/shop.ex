@@ -65,7 +65,7 @@ defmodule Agents.Shop do
 
   # The merchant once in view; before that, the usual place.
   defp spot(name, npc) do
-    usual = npc |> Guide.people(Spot.at(Body.see(name)["pos"])) |> List.first()
+    usual = npc |> Guide.people(Spot.at(Body.see(name)["pos"])) |> named(npc, & &1.name)
 
     fn ->
       case in_view(name, npc) do
@@ -88,12 +88,23 @@ defmodule Agents.Shop do
   end
 
   defp in_view(name, npc) do
+    me = Body.see(name)
     wanted = String.downcase(npc)
+    called = for %{"kind" => "npc"} = one <- me["creatures"], String.downcase(one["name"]) =~ wanted, do: one
 
-    case Enum.find(Body.see(name)["creatures"], &(&1["kind"] == "npc" and String.downcase(&1["name"]) =~ wanted)) do
+    case named(called, npc, & &1["name"]) do
       nil -> {:error, "#{npc} is not here"}
-      merchant -> {:ok, merchant}
+      merchant -> if namesake?(merchant["name"], npc, me), do: {:error, "#{npc} is not here"}, else: {:ok, merchant}
     end
+  end
+
+  # Part of a name will do, but Galuna is not Luna where there is a Luna.
+  defp named(people, npc, name_of),
+    do: Enum.find(people, List.first(people), &(String.downcase(name_of.(&1)) == String.downcase(npc)))
+
+  defp namesake?(name, npc, me) do
+    exactly? = &(String.downcase(&1) == String.downcase(npc))
+    not exactly?.(name) and npc |> Guide.people(Spot.at(me["pos"])) |> Enum.any?(&exactly?.(&1.name))
   end
 
   # What fits, those of this very name first.

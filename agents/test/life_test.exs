@@ -1,6 +1,8 @@
 defmodule Agents.LifeTest do
   use ExUnit.Case
   import Eventually
+  require Logger
+  import ExUnit.CaptureLog
   alias Agents.{Body, Memory}
 
   @zeca "Zeca Trovao"
@@ -328,6 +330,8 @@ defmodule Agents.LifeTest do
     hunting(world)
     %{last_hunt: {at, _}, routine: {:hunt, hunt}} = :sys.get_state(life())
     Process.exit(hunt, :too_dangerous)
+    # What made him turn back is still around him.
+    until("the way out", 5_000, fn -> match?({:flee, _}, :sys.get_state(life()).routine) end)
     until("a place to avoid", fn -> match?([{^at, _}], :sys.get_state(life()).memory.deadly) end)
 
     # The service falls while he goes to bed, and what it wrote down stays.
@@ -423,6 +427,87 @@ defmodule Agents.LifeTest do
       with {:flee, flight} <- :sys.get_state(life()).routine, do: Process.exit(flight, :blocked)
       asked.() == 2
     end)
+  end
+
+  test "goes to the temple to sleep when a monster is beside him" do
+    {:ok, hour} = Agent.start_link(fn -> 12 end)
+    %{world: world} = field(hour: fn -> Agent.get(hour, & &1) end)
+    hunting(world)
+    FakeWorld.change(world, @zeca, &Map.put(&1, "town", "Thais"))
+    Agent.update(hour, fn _ -> 5 end)
+    # The hunt is over, and the rats are still there.
+    :sys.replace_state(life(), fn %{routine: {:hunt, hunt}} = state ->
+      Process.exit(hunt, :shutdown)
+      state
+    end)
+
+    until("the way home", 10_000, fn -> match?({:flee, _}, :sys.get_state(life()).routine) end)
+    # In the temple nobody fights.
+    until("the temple", 30_000, fn -> elem(Agents.Spot.at(FakeWorld.body(world, @zeca)["pos"]), 0) <= 102 end)
+    FakeWorld.change(world, @zeca, &Map.put(&1, "pz", true))
+    until("the end of his day", 10_000, fn -> not here?(world) end)
+  end
+
+  test "ends the hunt at bedtime, and does not try to leave during a fight" do
+    {:ok, hour} = Agent.start_link(fn -> 12 end)
+    %{world: world} = field(hour: fn -> Agent.get(hour, & &1) end)
+    hunting(world)
+    FakeWorld.change(world, @zeca, &Map.merge(&1, %{"town" => "Thais", "conditions" => ["in_fight"]}))
+    # Between two monsters: none in sight, and the last blow was just now.
+    FakeWorld.change(world, &%{&1 | creatures: []})
+    until("nobody in sight", fn -> Agents.Acts.foe(Agents.Body.state(@zeca), 20) == nil end)
+    Agent.update(hour, fn _ -> 5 end)
+    until("the way home", 10_000, fn -> match?({:flee, _}, :sys.get_state(life()).routine) end)
+    assert here?(world)
+    until("the temple", 30_000, fn -> elem(Agents.Spot.at(FakeWorld.body(world, @zeca)["pos"]), 0) <= 102 end)
+    FakeWorld.change(world, @zeca, &Map.put(&1, "pz", true))
+    until("the end of his day", 10_000, fn -> not here?(world) end)
+  end
+
+  test "gets a backpack for the bag of the first day" do
+    %{world: world} = field()
+    until("the arrival", fn -> here?(world) end)
+    FakeWorld.change(world, @zeca, &Map.merge(&1, %{"pack" => "Bag", "slots" => 8}))
+    until("a kill", 20_000, fn -> exp(world) > 1_000 end)
+
+    :sys.replace_state(life(), fn state ->
+      with {:hunt, hunt} <- state.routine, do: Process.exit(hunt, :shutdown)
+      state
+    end)
+
+    until("the backpack", 30_000, fn -> FakeWorld.body(world, @zeca)["pack"] == "Backpack" end)
+    # Once is enough.
+    packs = for %{"args" => %{"bag" => []}} <- FakeWorld.did(world, "provide"), do: 1
+    assert length(packs) == 1
+  end
+
+  test "whoever stands on one tile for too long says why and hunts again" do
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: :error) end)
+    %{world: world} = field()
+    hunting(world)
+
+    log =
+      capture_log(fn ->
+        # Something keeps him, and nobody knows what.
+        %{routine: {:hunt, hunt}} = :sys.get_state(life())
+        :erlang.suspend_process(hunt)
+
+        until("another hunt", 20_000, fn ->
+          :sys.replace_state(life(), fn state ->
+            {here, _} = Process.get(:stands)
+            Process.put(:stands, {here, Agents.Clock.now() - 11 * 60_000})
+            state
+          end)
+
+          match?({:hunt, other} when other != hunt, :sys.get_state(life()).routine)
+        end)
+
+        kills = exp(world)
+        until("another kill", 20_000, fn -> exp(world) > kills end)
+      end)
+
+    assert log =~ ~r/Zeca Trovao stood on one tile for 10 minutes, doing hunt for \d+ s, in .*Agents\./
   end
 
   test "whoever sleeps, or does not play, stays away and goes home" do

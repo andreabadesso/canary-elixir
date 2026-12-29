@@ -231,6 +231,55 @@ defmodule Agents.Mcp.ToolsTest do
              "z" => 7
            }
          ]
+    test "follow takes turns with a walk", %{world: world} do
+      # Whoever walks looks before every step whether it may go on.
+      walks = fn owner ->
+        test = self()
+
+        walk =
+          Task.async(fn ->
+            :ok = Agents.Mcp.Soul.take_turn("Bia", owner)
+            send(test, :walking)
+            until("the end of the turn", 5_000, fn -> not Agents.Mcp.Soul.turn?("Bia") end)
+            Agents.Mcp.Soul.end_turn("Bia")
+          end)
+
+        assert_receive :walking, 1_000
+        walk
+      end
+
+      routine = %{name: "Bia", owner: "routine knight#1", signal: Agents.Mcp.Signal.new(), until: :infinity}
+      follow = fn -> Agents.Mcp.Tools.act("follow").act.(routine, %{creature: 900}) end
+
+      # A routine waits for the agent, however often it asks.
+      walk = walks.("agent")
+      for _ <- 1..3, do: assert([following: nil, waiting: "agent is walking" <> _] = follow.())
+      assert FakeWorld.did(world, "follow") == []
+      assert Agents.Mcp.Soul.walker("Bia") == "agent"
+      # The agent's own next order ends its walk.
+      assert %{"following" => "Ana"} = use_tool("follow", %{creature: 900})
+      Task.await(walk)
+      assert Agents.Mcp.Soul.walker("Bia") == nil
+      assert [following: "Ana"] = follow.()
+
+      walk = walks.("routine knight#1")
+      assert {:error, "routine knight#1 is walking the character" <> _} = use_tool("follow", %{creature: 900})
+      use_tool("stop")
+      Task.await(walk)
+    end
+
+    @tag creatures: [
+           %{
+             "id" => 900,
+             "kind" => "player",
+             "name" => "Ana",
+             "level" => 9,
+             "vocation" => "Druid",
+             "x" => 105,
+             "y" => 100,
+             "z" => 7
+           }
+         ]
     test "follow and stop", %{world: world} do
       assert %{"following" => "Ana"} = use_tool("follow", %{creature: 900})
       assert last(world, "follow")["creature"] == 900
@@ -264,6 +313,22 @@ defmodule Agents.Mcp.ToolsTest do
                use_tool("talk_to_npc", %{npc: "xodet", lines: ["yes"], greet: false})
 
       assert %{"conversation" => [%{"you" => "Hi"}]} = use_tool("talk_to_npc", %{npc: "xodet", lines: ["Hi"]})
+    end
+
+    @tag creatures: [
+           %{"id" => 801, "kind" => "npc", "name" => "Galuna", "x" => 112, "y" => 120, "z" => 7},
+           %{"id" => 802, "kind" => "npc", "name" => "Luna", "x" => 118, "y" => 126, "z" => 7}
+         ]
+    test "talk_to_npc goes to the one of that name, past somebody whose name has it in it", %{world: world} do
+      assert [%{"name" => "Luna"}, %{"name" => "Galuna"}] = use_tool("find_place", %{query: "luna"})["npcs"]
+      assert %{"npc" => "Luna"} = use_tool("talk_to_npc", %{npc: "luna", lines: ["trade"]})
+      assert Agents.Spot.distance(at(world), {118, 126, 7}) <= 3
+      # Part of a name will do where nobody has it for a whole one.
+      assert %{"npc" => "Galuna"} = use_tool("talk_to_npc", %{npc: "galu", lines: ["trade"]})
+      assert Agents.Spot.distance(at(world), {112, 120, 7}) <= 3
+      # Beside her, too, the other one is meant.
+      assert %{"npc" => "Luna"} = use_tool("talk_to_npc", %{npc: "Luna", lines: ["trade"]})
+      assert Agents.Spot.distance(at(world), {118, 126, 7}) <= 3
     end
 
     test "tell_owner and think_aloud", %{world: world} do
@@ -627,7 +692,7 @@ defmodule Agents.Mcp.ToolsTest do
                "monsters" => []
              } = use_tool("find_place", %{query: "xod"})
 
-      assert length(sells) == 3
+      assert length(sells) == 5
       assert %{"npcs" => [%{"name" => "Naji", "role" => "banker"}]} = use_tool("find_place", %{query: "bank"})
       assert %{"towns" => [%{"name" => "Thais", "distance" => 0}]} = use_tool("find_place", %{query: "thais"})
 

@@ -445,6 +445,29 @@ function AgentWorldCommands.supply(args)
 	return supply(companion, args.bag)
 end
 
+-- A bigger bag takes the place of the one on the back, with everything that was in it.
+local function repack(player, id)
+	local old, kind = player:getSlotItem(CONST_SLOT_BACKPACK), ItemType(id)
+	if not old or not old:isContainer() or old:getCapacity() >= kind:getCapacity() or player:getFreeCapacity() < kind:getWeight(1) then
+		return
+	end
+	local new = Game.createItem(id, 1)
+	for index = old:getSize() - 1, 0, -1 do
+		old:getItem(index):moveTo(new)
+	end
+	-- Nothing gets lost: the old one goes only when it is empty.
+	if old:getSize() > 0 then
+		for index = new:getSize() - 1, 0, -1 do
+			new:getItem(index):moveTo(old)
+		end
+		return
+	end
+	old:remove()
+	if player:addItemEx(new, false, CONST_SLOT_BACKPACK) ~= RETURNVALUE_NOERROR then
+		player:addItemEx(new, true)
+	end
+end
+
 -- A synthetic player that lost its things gets them back: only what is missing.
 function AgentWorldCommands.provide(args)
 	local player, problem = hired(args)
@@ -452,6 +475,9 @@ function AgentWorldCommands.provide(args)
 		return nil, problem
 	end
 	protect(player)
+	if args.gear and args.gear.backpack then
+		repack(player, args.gear.backpack)
+	end
 	for name, id in pairs(args.gear or {}) do
 		local slot = GEAR_SLOTS[name]
 		if slot and not player:getSlotItem(slot) and player:getFreeCapacity() >= ItemType(id):getWeight(1) then
@@ -463,6 +489,27 @@ end
 
 -- Hired companions and who hired them: player ids. Outlives a new version of this file.
 AgentCompanions = AgentCompanions or {}
+
+-- The closest free tile that is in sight. Whoever is surrounded has none beside them, and
+-- needs their companions the most. It has to be a tile the leader could stand on, so not in a
+-- house that is closed to them.
+local NEAR = 5
+local function besideOrNear(leader, centre)
+	for radius = 1, NEAR do
+		for dx = -radius, radius do
+			for dy = -radius, radius do
+				if math.max(math.abs(dx), math.abs(dy)) == radius then
+					local spot = Position(centre.x + dx, centre.y + dy, centre.z)
+					local tile = Tile(spot)
+					if tile and tile:getGround() and tile:getCreatureCount() == 0 and tile:queryAdd(leader) == RETURNVALUE_NOERROR and not tile:hasFlag(TILESTATE_FLOORCHANGE) and not tile:hasFlag(TILESTATE_TELEPORT) and centre:isSightClear(spot, true) then
+						return spot
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
 
 -- Dresses a companion, brings it to the leader and puts both in one party.
 function AgentWorldCommands.muster(args)
@@ -476,6 +523,7 @@ function AgentWorldCommands.muster(args)
 	end
 	AgentCompanions[companion:getId()] = leader:getId()
 	protect(companion)
+	companion:kv():set("talkaction.potions.flask", true) -- empty flasks would fill the bag until no potion fits
 	if args.gear then
 		for _, slot in pairs(GEAR_SLOTS) do
 			local old = companion:getSlotItem(slot)
@@ -495,8 +543,8 @@ function AgentWorldCommands.muster(args)
 	end
 	local here, there = companion:getPosition(), leader:getPosition()
 	if here.z ~= there.z or here:getDistance(there) > (args.near or 3) then
-		local free = leader:getClosestFreePosition(there, false)
-		if free and free.x > 0 then
+		local free = besideOrNear(leader, there)
+		if free then
 			companion:teleportTo(free)
 			free:sendMagicEffect(CONST_ME_TELEPORT)
 		end

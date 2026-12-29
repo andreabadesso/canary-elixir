@@ -37,6 +37,7 @@ defmodule Edge.GameSocket do
 
     case Wire.read_entrance(heard) do
       {:ok, entrance} -> enter(entrance, state)
+      {:outdated, key} -> dismiss(key, state)
       :more -> {:ok, %{state | heard: heard}}
       :error -> {:stop, :normal, 1002, state}
     end
@@ -54,6 +55,7 @@ defmodule Edge.GameSocket do
   def handle_info({:tcp_closed, world}, %{world: world} = state), do: {:stop, :normal, farewell(), state}
   def handle_info({:tcp_error, world, _}, %{world: world} = state), do: {:stop, :normal, farewell(), state}
   def handle_info(:nobody_there, state), do: {:stop, :normal, 1012, state}
+  def handle_info(:dismissed, state), do: {:stop, :normal, 1000, state}
   def handle_info(:too_late, %{heard: heard} = state) when heard != nil, do: {:stop, :normal, 1002, state}
   def handle_info(_, state), do: {:ok, state}
 
@@ -78,6 +80,14 @@ defmodule Edge.GameSocket do
     error in [DBConnection.ConnectionError, MyXQL.Error] ->
       Logger.error("entrance without the database: #{error |> Exception.message() |> String.split("\n") |> hd()}")
       {:stop, :normal, 1013, state}
+  end
+
+  # A page from before an update. At these words of the world it logs in again by itself,
+  # and is told there to be loaded again. It reads nothing more once the socket is closed.
+  defp dismiss(key, state) do
+    :gen_tcp.close(state.world)
+    Process.send_after(self(), :dismissed, @courtesy)
+    {:push, {:binary, Wire.dismissal(key, "Your session has expired. Please log in again.")}, %{state | world: nil}}
   end
 
   defp send_to_world(data, state) do

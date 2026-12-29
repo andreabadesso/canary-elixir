@@ -56,6 +56,8 @@ defmodule Agents.Mcp.Soul do
   @doc "Whether the calling process may go on walking."
   def turn?(name), do: GenServer.call(via(name), :turn?)
   def end_turn(name), do: GenServer.call(via(name), :end_turn)
+  @doc "Who walks the character, as `take_turn/2` was told, or nil."
+  def walker(name), do: GenServer.call(via(name), :walker)
   @doc "Ends the walk there is, and those that wait for it."
   def stop_walk(name), do: GenServer.call(via(name), :stop_walk)
 
@@ -138,6 +140,8 @@ defmodule Agents.Mcp.Soul do
   end
 
   def handle_call(:turn?, {pid, _}, state), do: {:reply, match?(%{pid: ^pid, over: false}, state.walker), state}
+
+  def handle_call(:walker, _, state), do: {:reply, state.walker && state.walker.owner, state}
 
   def handle_call(:end_turn, {pid, _}, state) do
     {:reply, :ok, if(match?(%{pid: ^pid}, state.walker), do: next_turn(state), else: state)}

@@ -33,10 +33,20 @@ defmodule Agents.Mcp.Hands do
     end
   end
 
+  @doc "The NPC meant by a name or a part of it, unless the one of exactly that name lives elsewhere."
   def npc_in_view(me, npc) do
     wanted = String.downcase(npc)
-    Enum.find(me["creatures"], &(&1["kind"] == "npc" and String.contains?(String.downcase(&1["name"]), wanted)))
+
+    near =
+      Enum.filter(me["creatures"], &(&1["kind"] == "npc" and String.contains?(String.downcase(&1["name"]), wanted)))
+
+    case Enum.find(near, List.first(near), &Guide.called?(&1["name"], npc)) do
+      nil -> nil
+      one -> if Guide.called?(one["name"], npc) or not known?(me, npc), do: one
+    end
   end
+
+  defp known?(me, npc), do: npc |> Guide.people(Spot.at(me["pos"])) |> Enum.any?(&Guide.called?(&1.name, npc))
 
   def away(me, creature), do: Spot.distance(Spot.at(creature), Spot.at(me["pos"]))
 
@@ -87,14 +97,13 @@ defmodule Agents.Mcp.Hands do
     options = Keyword.merge(options, leg: leg, until: until)
 
     result =
-      with :ok <- Soul.take_turn(play.name, play.owner) do
+      turn!(play, fn ->
         try do
           Walk.to(play.name, goal, options)
         after
           Body.rest(play.name)
-          Soul.end_turn(play.name)
         end
-      end
+      end)
 
     {steps, boats} = Process.delete(trip)
 
@@ -106,9 +115,6 @@ defmodule Agents.Mcp.Hands do
       over when over in [:halted, :over] ->
         refuse(if over?(play), do: "stopped", else: "the walk was interrupted by another order")
 
-      {:taken, owner} ->
-        refuse("#{owner} is walking the character right now: stop that routine first")
-
       {:error, :blocked} ->
         refuse("the way is blocked near #{written(Spot.at(me(play)["pos"]))}")
 
@@ -117,6 +123,24 @@ defmodule Agents.Mcp.Hands do
 
       {:error, reason} ->
         refuse(reason)
+    end
+  end
+
+  @doc "What `move` answers, once whoever walks the character has stopped; `:over` when another order came first."
+  def turn!(play, move) do
+    case Soul.take_turn(play.name, play.owner) do
+      :ok ->
+        try do
+          move.()
+        after
+          Soul.end_turn(play.name)
+        end
+
+      :over ->
+        :over
+
+      {:taken, owner} ->
+        refuse("#{owner} is walking the character right now: stop that routine first")
     end
   end
 

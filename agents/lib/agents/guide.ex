@@ -85,8 +85,18 @@ defmodule Agents.Guide do
   @doc "The boats that go to a town, see `Atlas.Link`."
   def landings(town), do: Atlas.landings(Atlas.shared(), town)
 
-  @doc "The people with these words in their names, closest first."
-  def people(name, near), do: Atlas.find_npcs(Atlas.shared(), name, near, NaiveDateTime.to_date(Clock.local()))
+  @doc """
+  The people with these words in their names, closest first, after whoever has exactly
+  that name: Luna is not Galuna, even when Galuna is nearer.
+  """
+  def people(name, near) do
+    Atlas.shared()
+    |> Atlas.find_npcs(name, near, NaiveDateTime.to_date(Clock.local()))
+    |> Enum.sort_by(&(not called?(&1.name, name)))
+  end
+
+  @doc "Whether that is the whole name, in any letters."
+  def called?(name, wanted), do: String.downcase(name) == String.downcase(wanted)
 
   def grounds(monster, near), do: Atlas.hunting_grounds(Atlas.shared(), monster, near)
   def spawns(place, radius), do: Atlas.spawns_near(Atlas.shared(), place, radius)

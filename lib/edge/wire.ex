@@ -1,15 +1,18 @@
 defmodule Edge.Wire do
   @moduledoc """
-  Packets of game protocol 1525, as far as this service has to understand them.
+  Packets of game protocol 1532, as far as this service has to understand them.
   Nothing here raises on what a stranger may send: it answers `:error`.
   """
   import Bitwise
 
-  @version 1525
+  @version 1532
+  # Versions the page ever had or may get, whose requests begin alike.
+  @pages 1500..1999
   @enter_account 0x01
   @enter_game 0x0A
   @error 0x0B
   @motd 0x14
+  @dismissed 0x14
   @session_key 0x28
   @character_list 0x64
   @longest_login 1024
@@ -20,7 +23,8 @@ defmodule Edge.Wire do
 
   @doc """
   Reads the request for the character list from the start of a stream:
-  `{:ok, %{key: xtea_key, account: account, password: password}}`, `:more` or `:error`.
+  `{:ok, %{key: xtea_key, account: account, password: password}}`, `{:outdated, xtea_key}`
+  for a page that was open since before an update, `:more` or `:error`.
   """
   def read_login(<<size::little-16, _::binary>>) when size < 4 or size > @longest_login, do: :error
 
@@ -28,13 +32,16 @@ defmodule Edge.Wire do
     with <<sum::little-32, body::binary>> <- packet,
          ^sum <- :erlang.adler32(body),
          # opcode, system, version, then 17 bytes about the client's files
-         <<@enter_account, _system::16, @version::little-16, _::binary-size(17), sealed::binary-size(128), _::binary>> <-
+         <<@enter_account, _system::16, version::little-16, _::binary-size(17), sealed::binary-size(128), _::binary>> <-
            body,
+         true <- version in @pages,
          {:ok, <<key::binary-size(16), plain::binary>>} <- Edge.Rsa.open(sealed),
+         {:version, @version, _} <- {:version, version, key},
          {:ok, account, plain} <- text(plain),
          {:ok, password, _} <- text(plain) do
       {:ok, %{key: key, account: account, password: password}}
     else
+      {:version, _, key} -> {:outdated, key}
       _ -> :error
     end
   end
@@ -73,7 +80,8 @@ defmodule Edge.Wire do
   @doc """
   Reads what a client says before it is let in, the name of the world and the packet
   with its session: `{:ok, %{session: _, character: _, swap: fun, rest: _}}`, where
-  `swap.(ticket)` is the same stream with another session of the same length.
+  `swap.(ticket)` is the same stream with another session of the same length. Of a page
+  from before an update only `{:outdated, xtea_key}` is known.
   """
   def read_entrance(stream) do
     case :binary.split(stream, "\n") do
@@ -87,10 +95,12 @@ defmodule Edge.Wire do
     do: :error
 
   defp read_first(prelude, <<blocks::little-16, sequence::binary-size(4), body::binary-size(blocks * 8), rest::binary>>) do
-    with <<_padding, @enter_game, _system::16, @version::little-16, _client::32, tail::binary>> <- body,
+    with <<_padding, @enter_game, _system::16, version::little-16, _client::32, tail::binary>> <- body,
+         true <- version in @pages,
          {:ok, _, tail} <- text(tail),
          {:ok, _, <<_preview, sealed::binary-size(128), after_seal::binary>>} <- text(tail),
          {:ok, <<head::binary-size(17), plain::binary>>} <- Edge.Rsa.open(sealed),
+         {:version, @version, _} <- {:version, version, binary_part(head, 0, 16)},
          {:ok, session, after_session} <- text(plain),
          {:ok, character, _} <- text(after_session) do
       before = binary_part(body, 0, byte_size(body) - 128 - byte_size(after_seal))
@@ -102,12 +112,19 @@ defmodule Edge.Wire do
 
       {:ok, %{session: session, character: character, swap: swap, rest: rest}}
     else
+      {:version, _, key} -> {:outdated, key}
       _ -> :error
     end
   end
 
   defp read_first(_, packet) when byte_size(packet) <= @longest_first_packet + 6, do: :more
   defp read_first(_, _), do: :error
+
+  @doc "Why somebody is not let in, as the first words of the world: packets are numbered there."
+  def dismissal(key, text) do
+    <<blocks::binary-size(2), _sum::32, sealed::binary>> = answer(key, [@dismissed, string(text), 0])
+    <<blocks::binary, 0::32, sealed::binary>>
+  end
 
   # ---- pieces
 

@@ -13,6 +13,7 @@ defmodule Edge.LoginSocket do
 
     case Wire.read_login(heard) do
       {:ok, request} -> {:stop, :normal, 1000, {:binary, answer(request, state.address)}, %{state | heard: ""}}
+      {:outdated, key} -> {:stop, :normal, 1000, {:binary, refuse(key, Words.say(:outdated))}, %{state | heard: ""}}
       :more -> {:ok, %{state | heard: heard}}
       :error -> {:stop, :normal, 1002, %{state | heard: ""}}
     end
@@ -30,9 +31,11 @@ defmodule Edge.LoginSocket do
     case enter(request, address) do
       {:ok, list} -> Wire.characters(key, list)
       # The first five are the world's own words, which the page knows.
-      {:error, text} -> Wire.refusal(key, Wire.latin1(text))
+      {:error, text} -> refuse(key, text)
     end
   end
+
+  defp refuse(key, text), do: Wire.refusal(key, Wire.latin1(text))
 
   defp enter(%{account: ""}, _), do: {:error, "Invalid email."}
   defp enter(%{password: ""}, _), do: {:error, "Invalid password."}

@@ -79,6 +79,8 @@ defmodule Agents.UpgradeTest do
     assert Package.obstacles(with_one, third, []) == ["Tried keeps something else"]
   end
 
+  def noon, do: 12
+
   @tag :tmp_dir
   test "no process keeps a function that ends with its code", %{tmp_dir: directory} do
     FakeAtlas.share()
@@ -86,6 +88,8 @@ defmodule Agents.UpgradeTest do
 
     settings = [
       players: 2,
+      # They sleep at night, whenever the tests run.
+      hour: &__MODULE__.noon/0,
       site: true,
       model: [budget: 1.0],
       parties: [file: Path.join(directory, "parties.json")],

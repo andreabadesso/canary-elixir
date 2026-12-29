@@ -1,8 +1,8 @@
 diff --git a/src/config/configmanager.cpp b/src/config/configmanager.cpp
-index e5bc946..4c9faf4 100644
+index 4c007a5..95b2698 100644
 --- a/src/config/configmanager.cpp
 +++ b/src/config/configmanager.cpp
-@@ -430,11 +430,22 @@ bool ConfigManager::load() {
+@@ -453,11 +453,22 @@ bool ConfigManager::load() {
  }
  
  bool ConfigManager::reload() {
@@ -30,10 +30,10 @@ index e5bc946..4c9faf4 100644
  		g_game().incrementMotdNum();
  	}
 diff --git a/src/creatures/CMakeLists.txt b/src/creatures/CMakeLists.txt
-index b54122f..01762d5 100644
+index 0ae0ea7..64aa76c 100644
 --- a/src/creatures/CMakeLists.txt
 +++ b/src/creatures/CMakeLists.txt
-@@ -22,6 +22,7 @@ target_sources(
+@@ -31,6 +31,7 @@ target_sources(
              npcs/npc.cpp
              npcs/npcs.cpp
              npcs/spawns/spawn_npc.cpp
@@ -42,10 +42,10 @@ index b54122f..01762d5 100644
              players/grouping/familiars.cpp
              players/grouping/groups.cpp
 diff --git a/src/creatures/combat/spells.cpp b/src/creatures/combat/spells.cpp
-index 0273f45..f9960d2 100644
+index 7c11ca2..6aa6cb4 100644
 --- a/src/creatures/combat/spells.cpp
 +++ b/src/creatures/combat/spells.cpp
-@@ -166,6 +166,13 @@ void Spells::clear() {
+@@ -195,6 +195,13 @@ void Spells::clear() {
  	runes.clear();
  }
  
@@ -60,7 +60,7 @@ index 0273f45..f9960d2 100644
  	if (auto iterate = instants.find(word);
  	    iterate != instants.end()) {
 diff --git a/src/creatures/combat/spells.hpp b/src/creatures/combat/spells.hpp
-index d419f50..98b4e34 100644
+index 608606a..2053215 100644
 --- a/src/creatures/combat/spells.hpp
 +++ b/src/creatures/combat/spells.hpp
 @@ -11,6 +11,7 @@
@@ -90,7 +90,7 @@ index d419f50..98b4e34 100644
  	Spell();
  
 diff --git a/src/creatures/npcs/npc.hpp b/src/creatures/npcs/npc.hpp
-index 5bc04ef..b779ac6 100644
+index 88b2720..a1e6020 100644
 --- a/src/creatures/npcs/npc.hpp
 +++ b/src/creatures/npcs/npc.hpp
 @@ -71,6 +71,10 @@ public:
@@ -105,10 +105,10 @@ index 5bc04ef..b779ac6 100644
  	void setSpeechBubble(const uint8_t bubble) const;
  
 diff --git a/src/creatures/npcs/npcs.cpp b/src/creatures/npcs/npcs.cpp
-index 5a5d37d..4ffbb9b 100644
+index de1f626..f3f4ff5 100644
 --- a/src/creatures/npcs/npcs.cpp
 +++ b/src/creatures/npcs/npcs.cpp
-@@ -131,6 +131,20 @@ bool Npcs::reload() {
+@@ -162,6 +162,20 @@ bool Npcs::reload() {
  	return false;
  }
  
@@ -130,10 +130,10 @@ index 5a5d37d..4ffbb9b 100644
  	return inject<Npcs>();
  }
 diff --git a/src/creatures/npcs/npcs.hpp b/src/creatures/npcs/npcs.hpp
-index 47e5d78..fb907df 100644
+index 7435fd4..d263723 100644
 --- a/src/creatures/npcs/npcs.hpp
 +++ b/src/creatures/npcs/npcs.hpp
-@@ -109,6 +109,8 @@ public:
+@@ -126,6 +126,8 @@ public:
  	// Reset npcs informations on reload
  	bool load(bool loadLibs = true, bool loadNpcs = true, bool reloading = false) const;
  	bool reload();
@@ -398,7 +398,7 @@ index 0aafedc..450a0c3 100644
  
  	const uint64_t currentTime = OTSYS_TIME();
 diff --git a/src/creatures/players/player.cpp b/src/creatures/players/player.cpp
-index d1b12e9..8ebe2ef 100644
+index 11797a0..e386f7e 100644
 --- a/src/creatures/players/player.cpp
 +++ b/src/creatures/players/player.cpp
 @@ -9,6 +9,7 @@
@@ -409,7 +409,7 @@ index d1b12e9..8ebe2ef 100644
  #include "account/account.hpp"
  #include "config/configmanager.hpp"
  #include "core.hpp"
-@@ -1401,7 +1402,8 @@ std::shared_ptr<KV> Player::kv() const {
+@@ -1445,7 +1446,8 @@ std::shared_ptr<KV> Player::kv() const {
  
  bool Player::canSee(const Position &pos) {
  	if (!client) {
@@ -419,7 +419,7 @@ index d1b12e9..8ebe2ef 100644
  	}
  	return client->canSee(pos);
  }
-@@ -2033,7 +2035,7 @@ std::shared_ptr<DepotLocker> Player::getDepotLocker(uint32_t depotId) {
+@@ -2081,7 +2083,7 @@ std::shared_ptr<DepotLocker> Player::getDepotLocker(uint32_t depotId) {
  	}
  
  	// We need to make room for stash on 12+ protocol versions and remove it for 10x.
@@ -428,7 +428,7 @@ index d1b12e9..8ebe2ef 100644
  
  	auto depotLocker = std::make_shared<DepotLocker>(ITEM_LOCKER, createStash ? 4 : 3);
  	depotLocker->setDepotId(depotId);
-@@ -2308,6 +2310,19 @@ void Player::removeMagicEffect(const Position &pos, uint16_t type) const {
+@@ -2366,6 +2368,19 @@ void Player::removeMagicEffect(const Position &pos, uint16_t type) const {
  void Player::sendPing() {
  	const int64_t timeNow = OTSYS_TIME();
  
@@ -448,7 +448,7 @@ index d1b12e9..8ebe2ef 100644
  	bool hasLostConnection = false;
  	if ((timeNow - lastPing) >= 5000) {
  		lastPing = timeNow;
-@@ -2370,18 +2385,27 @@ void Player::sendSkills() const {
+@@ -2434,18 +2449,27 @@ void Player::sendSkills() const {
  }
  
  void Player::sendTextMessage(MessageClasses mclass, const std::string &message) const {
@@ -476,7 +476,7 @@ index d1b12e9..8ebe2ef 100644
  	if (client) {
  		client->sendReLoginWindow(unfairFightReduction);
  	}
-@@ -2394,12 +2418,26 @@ void Player::sendTextWindow(const std::shared_ptr<Item> &item, uint16_t maxlen,
+@@ -2458,12 +2482,26 @@ void Player::sendTextWindow(const std::shared_ptr<Item> &item, uint16_t maxlen,
  }
  
  void Player::sendToChannel(const std::shared_ptr<Creature> &creature, SpeakClasses type, const std::string &text, uint16_t channelId) const {
@@ -503,7 +503,7 @@ index d1b12e9..8ebe2ef 100644
  	if (client) {
  		client->sendShop(npc);
  	}
-@@ -2497,12 +2535,26 @@ void Player::sendMarketCancelOffer(const MarketOfferEx &offer) const {
+@@ -2561,12 +2599,26 @@ void Player::sendMarketCancelOffer(const MarketOfferEx &offer) const {
  }
  
  void Player::sendTradeItemRequest(const std::string &traderName, const std::shared_ptr<Item> &item, bool ack) const {
@@ -530,7 +530,7 @@ index d1b12e9..8ebe2ef 100644
  	if (client) {
  		client->sendCloseTrade();
  	}
-@@ -8635,7 +8687,7 @@ void Player::onThink(uint32_t interval) {
+@@ -8864,7 +8916,7 @@ void Player::onThink(uint32_t interval) {
  	const auto &playerTile = getTile();
  	const bool vipStaysOnline = isVip() && g_configManager().getBoolean(VIP_STAY_ONLINE);
  	idleTime += interval;
@@ -539,7 +539,7 @@ index d1b12e9..8ebe2ef 100644
  		const int32_t kickAfterMinutes = g_configManager().getNumber(KICK_AFTER_MINUTES);
  		if (idleTime > (kickAfterMinutes * 60000) + 60000) {
  			removePlayer(true);
-@@ -8771,6 +8823,15 @@ void Player::sendUpdateTile(const std::shared_ptr<Tile> &updateTile, const Posit
+@@ -9000,6 +9052,15 @@ void Player::sendUpdateTile(const std::shared_ptr<Tile> &updateTile, const Posit
  }
  
  void Player::sendChannelMessage(const std::string &author, const std::string &text, SpeakClasses type, uint16_t channel) const {
@@ -555,7 +555,7 @@ index d1b12e9..8ebe2ef 100644
  	if (client) {
  		client->sendChannelMessage(author, text, type, channel);
  	}
-@@ -8829,6 +8890,9 @@ void Player::sendCreatureTurn(const std::shared_ptr<Creature> &creature) {
+@@ -9060,6 +9121,9 @@ void Player::sendCreatureTurn(const std::shared_ptr<Creature> &creature) {
  }
  
  void Player::sendCreatureSay(const std::shared_ptr<Creature> &creature, SpeakClasses type, const std::string &text, const Position* pos) const {
@@ -565,7 +565,7 @@ index d1b12e9..8ebe2ef 100644
  	if (client) {
  		client->sendCreatureSay(creature, type, text, pos);
  	}
-@@ -8841,6 +8905,9 @@ void Player::sendCreatureReload(const std::shared_ptr<Creature> &creature) const
+@@ -9072,6 +9136,9 @@ void Player::sendCreatureReload(const std::shared_ptr<Creature> &creature) const
  }
  
  void Player::sendPrivateMessage(const std::shared_ptr<Player> &speaker, SpeakClasses type, const std::string &text) const {
@@ -575,7 +575,7 @@ index d1b12e9..8ebe2ef 100644
  	if (client) {
  		client->sendPrivateMessage(speaker, type, text);
  	}
-@@ -9019,6 +9086,12 @@ void Player::reloadCreature(const std::shared_ptr<Creature> &creature) const {
+@@ -9250,6 +9317,12 @@ void Player::reloadCreature(const std::shared_ptr<Creature> &creature) const {
  }
  
  void Player::sendModalWindow(const ModalWindow &modalWindow) {
@@ -589,10 +589,10 @@ index d1b12e9..8ebe2ef 100644
  		return;
  	}
 diff --git a/src/creatures/players/player.hpp b/src/creatures/players/player.hpp
-index cd701ab..318d99c 100644
+index ef70ccf..6c3e020 100644
 --- a/src/creatures/players/player.hpp
 +++ b/src/creatures/players/player.hpp
-@@ -486,7 +486,19 @@ public:
+@@ -509,7 +509,19 @@ public:
  	uint32_t getIP() const;
  
  	bool isDisconnected() const {
@@ -613,7 +613,7 @@ index cd701ab..318d99c 100644
  	}
  
  #ifdef BUILD_TESTS
-@@ -1713,6 +1725,7 @@ private:
+@@ -1794,6 +1806,7 @@ private:
  	Position loginPosition;
  	Position lastWalkthroughPosition;
  
@@ -621,20 +621,20 @@ index cd701ab..318d99c 100644
  	time_t lastLoginSaved = 0;
  	time_t lastLogout = 0;
  
-@@ -1942,6 +1955,8 @@ private:
+@@ -2028,6 +2041,8 @@ private:
  	friend class Actions;
  	friend class IOLoginData;
  	friend class ProtocolGame;
 +	friend class AgentControl;
 +	friend class AgentFunctions;
+ 	friend class SkillAdvanceGameEventTest;
  	friend class MoveEvent;
  	friend class BedItem;
- 	friend class PlayerWheel;
 diff --git a/src/game/game.hpp b/src/game/game.hpp
-index 2b9e9e4..606a9c8 100644
+index b1db2c4..6b5ea52 100644
 --- a/src/game/game.hpp
 +++ b/src/game/game.hpp
-@@ -71,7 +71,7 @@ static constexpr int32_t EVENT_LUA_GARBAGE_COLLECTION = 60000 * 10; // 10min
+@@ -74,7 +74,7 @@ static constexpr int32_t EVENT_LUA_GARBAGE_COLLECTION = 60000 * 10; // 10min
  
  static constexpr std::chrono::minutes CACHE_EXPIRATION_TIME { 10 }; // 10min
  static constexpr std::chrono::minutes HIGHSCORE_CACHE_EXPIRATION_TIME { 10 }; // 10min
@@ -644,10 +644,10 @@ index 2b9e9e4..606a9c8 100644
  struct QueryHighscoreCacheEntry {
  	std::string query;
 diff --git a/src/items/weapons/weapons.cpp b/src/items/weapons/weapons.cpp
-index 4094a12..c892376 100644
+index 9f0c191..a92f4eb 100644
 --- a/src/items/weapons/weapons.cpp
 +++ b/src/items/weapons/weapons.cpp
-@@ -76,6 +76,10 @@ void Weapons::clear(bool isFromXML /*= false*/) {
+@@ -77,6 +77,10 @@ void Weapons::clear(bool isFromXML /*= false*/) {
  	weapons.clear();
  }
  
@@ -659,7 +659,7 @@ index 4094a12..c892376 100644
  	weapons[event->getID()] = event;
  	if (fromXML) {
 diff --git a/src/items/weapons/weapons.hpp b/src/items/weapons/weapons.hpp
-index 093c58a..d689b87 100644
+index bc4b0ab..fcece02 100644
 --- a/src/items/weapons/weapons.hpp
 +++ b/src/items/weapons/weapons.hpp
 @@ -12,6 +12,7 @@
@@ -670,16 +670,16 @@ index 093c58a..d689b87 100644
  
  class Weapon;
  class WeaponMelee;
-@@ -49,6 +50,8 @@ public:
+@@ -50,6 +51,8 @@ public:
  
  	bool registerLuaEvent(const WeaponShared_ptr &event, bool fromXML = false);
  	void clear(bool isFromXML = false);
 +	/// Drops what a script file registered, before the file runs again.
 +	void forget(std::string_view file);
+ 	void restoreLuaWeapons(Items &items) const;
  
  private:
- 	std::map<uint32_t, WeaponShared_ptr> weapons;
-@@ -56,7 +59,7 @@ private:
+@@ -58,7 +61,7 @@ private:
  
  constexpr auto g_weapons = Weapons::getInstance;
  
@@ -687,7 +687,7 @@ index 093c58a..d689b87 100644
 +class Weapon : public ScriptOrigin {
  public:
  	Weapon();
- 	virtual void configureWeapon(const ItemType &it);
+ 	void applyRequirements(ItemType &it) const;
 diff --git a/src/lua/callbacks/event_callback.hpp b/src/lua/callbacks/event_callback.hpp
 index 9250ef1..21d4b90 100644
 --- a/src/lua/callbacks/event_callback.hpp
@@ -724,10 +724,10 @@ index 70916af..18aa8c6 100644
 +	}
 +}
 diff --git a/src/lua/callbacks/events_callbacks.hpp b/src/lua/callbacks/events_callbacks.hpp
-index a142622..dfe40c7 100644
+index fb72c77..7b3470e 100644
 --- a/src/lua/callbacks/events_callbacks.hpp
 +++ b/src/lua/callbacks/events_callbacks.hpp
-@@ -66,6 +66,8 @@ public:
+@@ -67,6 +67,8 @@ public:
  	 * @brief Clears all registered event callbacks.
  	 */
  	void clear();
@@ -737,10 +737,10 @@ index a142622..dfe40c7 100644
  	template <typename... Args>
  	[[nodiscard]] bool checkCallback(EventCallback_t eventType, Args &&... args) {
 diff --git a/src/lua/creature/actions.cpp b/src/lua/creature/actions.cpp
-index 94d51f5..d675d24 100644
+index 637e43b..589fb68 100644
 --- a/src/lua/creature/actions.cpp
 +++ b/src/lua/creature/actions.cpp
-@@ -36,6 +36,14 @@ void Actions::clear() {
+@@ -38,6 +38,14 @@ void Actions::clear() {
  	actionPositionMap.clear();
  }
  
@@ -849,10 +849,10 @@ index fe6754f..e4ce0da 100644
  private:
  	// creature events
 diff --git a/src/lua/creature/movement.cpp b/src/lua/creature/movement.cpp
-index ab6b646..cca5726 100644
+index 25d4248..c0a0dd2 100644
 --- a/src/lua/creature/movement.cpp
 +++ b/src/lua/creature/movement.cpp
-@@ -33,6 +33,23 @@ void MoveEvents::clear() {
+@@ -35,6 +35,23 @@ void MoveEvents::clear() {
  	positionsMap.clear();
  }
  
@@ -951,10 +951,10 @@ index a6bebe4..a00dadd 100644
  	const std::map<std::string, std::shared_ptr<TalkAction>> &getTalkActionsMap() const {
  		return talkActions;
 diff --git a/src/lua/functions/core/CMakeLists.txt b/src/lua/functions/core/CMakeLists.txt
-index 2ce8676..170216f 100644
+index ce88683..38afc64 100644
 --- a/src/lua/functions/core/CMakeLists.txt
 +++ b/src/lua/functions/core/CMakeLists.txt
-@@ -13,6 +13,7 @@ target_sources(
+@@ -14,6 +14,7 @@ target_sources(
              libs/logger_functions.cpp
              libs/metrics_functions.cpp
              libs/kv_functions.cpp
@@ -963,10 +963,10 @@ index 2ce8676..170216f 100644
              network/webhook_functions.cpp
  )
 diff --git a/src/lua/functions/core/game/game_functions.cpp b/src/lua/functions/core/game/game_functions.cpp
-index 71de5b2..53736ca 100644
+index abded0f..45b6f5b 100644
 --- a/src/lua/functions/core/game/game_functions.cpp
 +++ b/src/lua/functions/core/game/game_functions.cpp
-@@ -13,6 +13,7 @@
+@@ -14,6 +14,7 @@
  #include "creatures/monsters/monster.hpp"
  #include "creatures/monsters/monsters.hpp"
  #include "creatures/npcs/npc.hpp"
@@ -974,7 +974,7 @@ index 71de5b2..53736ca 100644
  #include "creatures/players/player.hpp"
  #include "game/functions/game_reload.hpp"
  #include "game/game.hpp"
-@@ -26,6 +27,7 @@
+@@ -30,6 +31,7 @@
  #include "lua/functions/creatures/npc/npc_type_functions.hpp"
  #include "lua/functions/events/event_callback_functions.hpp"
  #include "lua/scripts/lua_environment.hpp"
@@ -982,7 +982,7 @@ index 71de5b2..53736ca 100644
  #include "map/spectators.hpp"
  #include "lua/functions/lua_functions_loader.hpp"
  
-@@ -80,6 +82,7 @@ void GameFunctions::init(lua_State* L) {
+@@ -245,6 +247,7 @@ void GameFunctions::init(lua_State* L) {
  	Lua::registerMethod(L, "Game", "getClientVersion", GameFunctions::luaGameGetClientVersion);
  
  	Lua::registerMethod(L, "Game", "reload", GameFunctions::luaGameReload);
@@ -990,7 +990,7 @@ index 71de5b2..53736ca 100644
  
  	Lua::registerMethod(L, "Game", "hasDistanceEffect", GameFunctions::luaGameHasDistanceEffect);
  	Lua::registerMethod(L, "Game", "hasEffect", GameFunctions::luaGameHasEffect);
-@@ -165,6 +168,9 @@ int GameFunctions::luaGameCreateMonsterType(lua_State* L) {
+@@ -330,6 +333,9 @@ int GameFunctions::luaGameCreateMonsterType(lua_State* L) {
  }
  
  int GameFunctions::luaGameCreateNpcType(lua_State* L) {
@@ -1000,7 +1000,7 @@ index 71de5b2..53736ca 100644
  	return NpcTypeFunctions::luaNpcTypeCreate(L);
  }
  
-@@ -799,6 +805,17 @@ int GameFunctions::luaGameReload(lua_State* L) {
+@@ -964,6 +970,17 @@ int GameFunctions::luaGameReload(lua_State* L) {
  	return 1;
  }
  
@@ -1019,10 +1019,10 @@ index 71de5b2..53736ca 100644
  	// Game.hasEffect(effectId)
  	const uint16_t effectId = Lua::getNumber<uint16_t>(L, 1);
 diff --git a/src/lua/functions/core/game/game_functions.hpp b/src/lua/functions/core/game/game_functions.hpp
-index 0636123..79eb86d 100644
+index 91a0973..23320ed 100644
 --- a/src/lua/functions/core/game/game_functions.hpp
 +++ b/src/lua/functions/core/game/game_functions.hpp
-@@ -62,6 +62,7 @@ private:
+@@ -65,6 +65,7 @@ private:
  	static int luaGameGetClientVersion(lua_State* L);
  
  	static int luaGameReload(lua_State* L);
@@ -1293,7 +1293,7 @@ index 96d573d..adaeb84 100644
              player/mount_functions.cpp
 diff --git a/src/lua/functions/creatures/player/agent_functions.cpp b/src/lua/functions/creatures/player/agent_functions.cpp
 new file mode 100644
-index 0000000..71368ea
+index 0000000..7ce83ec
 --- /dev/null
 +++ b/src/lua/functions/creatures/player/agent_functions.cpp
 @@ -0,0 +1,515 @@
@@ -1579,7 +1579,7 @@ index 0000000..71368ea
 +	if (!player || text.empty() || text.length() > 255) {
 +		return done(L, false);
 +	}
-+	g_game().playerSay(player->getID(), Lua::getNumber<uint16_t>(L, 5, 0), Lua::getNumber<SpeakClasses>(L, 2), Lua::getString(L, 4), text);
++	g_game().playerSay(player->getID(), Lua::getNumber<uint16_t>(L, 5, 0), Lua::getNumber<SpeakClasses>(L, 2), Lua::getString(L, 4), text, nullptr);
 +	return done(L, true);
 +}
 +
@@ -1882,10 +1882,10 @@ index 0000000..0767bca
 +	static int luaAgentAnswerModal(lua_State* L);
 +};
 diff --git a/src/lua/functions/creatures/player/player_functions.cpp b/src/lua/functions/creatures/player/player_functions.cpp
-index a755019..adf4323 100644
+index ee9148e..805c92f 100644
 --- a/src/lua/functions/creatures/player/player_functions.cpp
 +++ b/src/lua/functions/creatures/player/player_functions.cpp
-@@ -521,6 +521,7 @@ void PlayerFunctions::init(lua_State* L) {
+@@ -523,6 +523,7 @@ void PlayerFunctions::init(lua_State* L) {
  	Lua::registerMethod(L, "Player", "removeCustomOutfit", PlayerFunctions::luaPlayerRemoveCustomOutfit);
  	Lua::registerMethod(L, "Player", "addCustomOutfit", PlayerFunctions::luaPlayerAddCustomOutfit);
  
@@ -1894,7 +1894,7 @@ index a755019..adf4323 100644
  	GuildFunctions::init(L);
  	MountFunctions::init(L);
 diff --git a/src/lua/functions/creatures/player/player_functions.hpp b/src/lua/functions/creatures/player/player_functions.hpp
-index 40d558e..3d59468 100644
+index af0e5f8..2c74a89 100644
 --- a/src/lua/functions/creatures/player/player_functions.hpp
 +++ b/src/lua/functions/creatures/player/player_functions.hpp
 @@ -9,6 +9,7 @@
@@ -1955,7 +1955,7 @@ index a90f6c4..6deb9f1 100644
  	explicit GlobalEvent();
  
 diff --git a/src/lua/scripts/luascript.cpp b/src/lua/scripts/luascript.cpp
-index 2bbfed7..cadcce5 100644
+index 3ca6800..afc5430 100644
 --- a/src/lua/scripts/luascript.cpp
 +++ b/src/lua/scripts/luascript.cpp
 @@ -586,7 +586,8 @@ int32_t LuaScriptInterface::loadFile(const std::string &file, const std::string
@@ -2023,10 +2023,10 @@ index 0000000..71ca41c
 +	std::shared_ptr<const std::string> origin = current;
 +};
 diff --git a/src/lua/scripts/scripts.cpp b/src/lua/scripts/scripts.cpp
-index 00a80b7..90a9143 100644
+index a999ed0..8d3b650 100644
 --- a/src/lua/scripts/scripts.cpp
 +++ b/src/lua/scripts/scripts.cpp
-@@ -59,6 +59,32 @@ void Scripts::clearAllScripts() const {
+@@ -64,6 +64,32 @@ void Scripts::clearAllScripts() const {
  	g_monsters().clear();
  }
  
@@ -2059,7 +2059,7 @@ index 00a80b7..90a9143 100644
  bool Scripts::loadEventSchedulerScripts(const std::filesystem::path &filePath) {
  	if (!std::filesystem::exists(filePath) || !std::filesystem::is_regular_file(filePath)) {
  		g_logger().warn("{} - Cannot load file '{}'", __FUNCTION__, filePath.string());
-@@ -166,6 +192,7 @@ bool Scripts::loadScripts(std::string_view folderName, bool isLib, bool reload)
+@@ -177,6 +203,7 @@ bool Scripts::loadScripts(std::string_view folderName, bool isLib, bool reload)
  			}
  
  			const auto scriptPath = realPath.string();
@@ -2109,10 +2109,10 @@ index c397c27..3113b13 100644
  };
  
 diff --git a/src/server/network/protocol/protocolgame.cpp b/src/server/network/protocol/protocolgame.cpp
-index c0c933c..08f898d 100644
+index 3d8d8f4..39c9d8a 100644
 --- a/src/server/network/protocol/protocolgame.cpp
 +++ b/src/server/network/protocol/protocolgame.cpp
-@@ -1148,6 +1148,14 @@ void ProtocolGame::logout(bool displayEffect, bool forced) {
+@@ -1339,6 +1339,14 @@ void ProtocolGame::logout(bool displayEffect, bool forced, SessionEndInformation
  		return;
  	}
  
@@ -2120,7 +2120,7 @@ index c0c933c..08f898d 100644
 +		// The person watching leaves; the agent stays in the world.
 +		acceptPackets = false;
 +		clearReusableSessionHints();
-+		sendSessionEndInformation(forced ? SESSION_END_FORCECLOSE : SESSION_END_LOGOUT);
++		sendSessionEndInformation(forced ? SESSION_END_OTHER : information);
 +		return;
 +	}
 +

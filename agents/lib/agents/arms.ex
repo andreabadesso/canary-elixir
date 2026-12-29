@@ -3,7 +3,7 @@ defmodule Agents.Arms do
   What hurts whom: some monsters take no damage at all from the element of a weapon, such
   as wasps from the earth of a snakebite rod. A spell of another element still does.
   """
-  alias Agents.{Guide, Reflexes}
+  alias Agents.{Guide, Reflexes, Spot}
 
   # `wandType` in items.xml.
   @wands %{
@@ -98,6 +98,9 @@ defmodule Agents.Arms do
     {"exori pug", "physical"}
   ]
   @element_of Map.new(@strikes)
+  # Physical, one tile around: 115 mana for each to lose about what a blow does.
+  @sweeps ["exori", "exori mas pug"]
+  @enough 3
 
   @doc "The element its weapon hits with."
   def element(%{"worn" => worn}), do: Enum.find_value(worn, "physical", &@elements[&1])
@@ -130,6 +133,23 @@ defmodule Agents.Arms do
   def spells(me, monster) do
     known = Guide.spells(me["vocation"], me["level"])
     for({words, _} <- @strikes, words in known, do: words) |> hurting(monster)
+  end
+
+  @doc """
+  The spell that hits all around it, when enough monsters stand there to be worth the mana
+  it has, or nil. Not with somebody else among them.
+  """
+  def sweep(me) do
+    here = Spot.at(me["pos"])
+    beside = Enum.filter(me["creatures"], &(Spot.distance(Spot.at(&1), here) == 1))
+
+    foes =
+      Enum.count(beside, &(&1["kind"] == "monster" and !&1["master"] and not Guide.immune?(&1["name"], "physical")))
+
+    if foes >= @enough and Enum.all?(beside, &(&1["kind"] == "monster")) do
+      known = Guide.spells(me["vocation"], me["level"])
+      Enum.find(@sweeps, &(&1 in known and me["mana"] >= Guide.mana(&1)))
+    end
   end
 
   @doc """

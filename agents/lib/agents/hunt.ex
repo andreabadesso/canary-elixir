@@ -4,7 +4,8 @@ defmodule Agents.Hunt do
   for food, potions and arrows when they run out, or to sell when the bag is heavy. Runs
   in a process of its own until the time is up or it is stopped.
   """
-  alias Agents.{Acts, Arms, Body, Clock, Club, Guide, Reflexes, Senses, Shop, Spot, Tidy, Walk}
+  require Logger
+  alias Agents.{Acts, Arms, Body, Clock, Club, Gear, Guide, Loot, Reflexes, Senses, Shop, Spear, Spot, Tidy, Walk}
 
   @radius 18
   @sight 6
@@ -22,10 +23,14 @@ defmodule Agents.Hunt do
   # The way to a hunting ground is not worth more retreats than that.
   @retreats 3
   @least_capacity 20
+  # Whoever makes the bag lighter makes it lighter by enough for a while.
+  @room 60
   @between_spells 2_100
   @hungry_after 20_000
   # With fewer arrows it goes to town: it has to shoot its way out of the cave, too.
   @last_arrows 25
+  # A trip to town for arrows is worth it with this much.
+  @arrow_money 200
   @between_loads 15_000
   @between_tidies 5_000
   # Without potions it goes to town, if there is money for a few; and what it buys then.
@@ -33,6 +38,10 @@ defmodule Agents.Hunt do
   @potions 15
   @potion_price 60
   @well_off 1_000
+  # How far it goes to sell anything at all.
+  @in_reach 250
+  # What the boats there and back may cost.
+  @passage 500
   # Within so many tiles it is the same place that a walk was blocked at.
   @same_place 3
 
@@ -45,6 +54,7 @@ defmodule Agents.Hunt do
   def run(name, at, minutes, spells) do
     me = Body.look_in_bags(name)
     me = if Tidy.untidy?(me), do: Tidy.tidy(name), else: me
+    me = armed(name, me)
 
     hunt = %{
       name: name,
@@ -54,7 +64,7 @@ defmodule Agents.Hunt do
       # Creatures out of reach, and until when.
       ignored: %{},
       gear: me["worn"],
-      ammunition: Arms.ammunition(me),
+      ammunition: Spear.ammunition(me),
       # None once there was no money for more: then it uses what is left.
       last_arrows: @last_arrows,
       loaded_at: Clock.now() - @between_loads,
@@ -80,7 +90,7 @@ defmodule Agents.Hunt do
 
     needy? =
       me["hp"] < me["maxHp"] * 0.4 or heavy?(me) or without_ammunition?(hunt, me) or without_potions?(hunt, me) or
-        crowded?
+        crowded? or Gear.affordable?(me)
 
     # Loaded before the way there, and to town: monsters on it have to be shot, too.
     hunt = load(hunt)
@@ -107,7 +117,7 @@ defmodule Agents.Hunt do
         travel(%{hunt | retreats: hunt.retreats + 1})
 
       {:error, :blocked} = blocked ->
-        me = Body.see(hunt.name)
+        me = armed(hunt.name, Body.see(hunt.name))
         prey = prey(hunt, me)
 
         cond do
@@ -133,8 +143,11 @@ defmodule Agents.Hunt do
     abs(mx - x) + abs(my - y) <= 6 and mz == z
   end
 
-  defp without_ammunition?(hunt, me, enough \\ 0),
-    do: hunt.ammunition != nil and Acts.count(me, hunt.ammunition) <= enough
+  # Whoever throws spears earns the money for arrows first.
+  defp without_ammunition?(hunt, me, enough \\ 0) do
+    hunt.ammunition != nil and Acts.count(me, hunt.ammunition) <= enough and
+      not (Spear.held?(me) and me["gold"] + me["bank"] < @arrow_money)
+  end
 
   defp heavy?(me), do: me["cap"] < @least_capacity
 
@@ -207,12 +220,15 @@ defmodule Agents.Hunt do
   end
 
   defp tidy(hunt, me) do
-    me = Club.put_away(hunt.name, me)
+    me = armed(hunt.name, Club.put_away(hunt.name, me))
 
     if Clock.now() - hunt.tidied_at >= @between_tidies and Tidy.untidy?(me),
       do: {%{hunt | tidied_at: Clock.now()}, Tidy.tidy(hunt.name)},
       else: {hunt, me}
   end
+
+  # With the bow as long as there is something to shoot, and with spears after that.
+  defp armed(name, me), do: Spear.take_up(name, Spear.put_away(name, me))
 
   defp quiet(%{quiet: [last | _]} = hunt, me) do
     here = Spot.at(me["pos"])
@@ -221,6 +237,7 @@ defmodule Agents.Hunt do
 
   defp to_town(hunt, heavy?) do
     with {supplied, %{} = hunt} <- restock(hunt) do
+      if heavy?, do: lighten(hunt.name, hunt.gear)
       me = Body.see(hunt.name)
       unsold? = heavy? and heavy?(me)
       last_arrows = if without_ammunition?(hunt, me, hunt.last_arrows), do: 0, else: hunt.last_arrows
@@ -319,24 +336,48 @@ defmodule Agents.Hunt do
 
   @doc "Casts at a foe when it is time and there is mana to spare; answers when it last did."
   def cast(name, me, foe, spells, last) do
-    # Where the weapon does nothing, the reflexes cast already.
-    spells = if Arms.idle?(me, foe["name"]), do: [], else: Arms.hurting(spells, foe["name"])
+    now = Clock.now()
 
-    if spells != [] and me["mana"] > me["maxMana"] * @reserve / 100 and Clock.now() - last > @between_spells and
-         Spot.distance(Spot.at(foe), Spot.at(me["pos"])) <= 3 do
-      now = Clock.now()
-      Acts.cast(name, spells)
-      now
-    else
-      last
+    cond do
+      now - last <= @between_spells ->
+        last
+
+      # Among many, the fight is over sooner than the same mana could heal.
+      words = Arms.sweep(me) ->
+        Acts.cast(name, [words | strikes(me, foe, spells)])
+        now
+
+      (words = strikes(me, foe, spells)) != [] ->
+        Acts.cast(name, words)
+        now
+
+      true ->
+        last
     end
   end
 
-  # Little health is left, or little for so many at once.
+  # At one foe, with mana to spare. Where the weapon does nothing, the reflexes cast already.
+  defp strikes(me, foe, spells) do
+    if me["mana"] > me["maxMana"] * @reserve / 100 and Spot.distance(Spot.at(foe), Spot.at(me["pos"])) <= 3 and
+         not Arms.idle?(me, foe["name"]),
+       do: Arms.hurting(spells, foe["name"]),
+       else: []
+  end
+
+  # Little health is left, or little for so many at once, and there is a way out. Without
+  # one, only the next dead monster opens it: whoever lets go of it to run gets nowhere.
   defp losing?(me) do
     pressing = for %{"distance" => far, "name" => name} <- Senses.enemies(me), far <= 2, do: name
     least = Enum.sum_by(pressing, &Guide.danger(%{&1 => 1})) * @lasting
-    me["hp"] < max(me["maxHp"] * @retreat / 100, min(least, me["maxHp"] * @fit / 100))
+    me["hp"] < max(me["maxHp"] * @retreat / 100, min(least, me["maxHp"] * @fit / 100)) and not surrounded?(me)
+  end
+
+  # Somebody or a wall on every side.
+  defp surrounded?(me) do
+    {x, y, z} = here = Spot.at(me["pos"])
+    taken = MapSet.new(me["creatures"], &Spot.at/1)
+    around = for dx <- -1..1, dy <- -1..1, at = {x + dx, y + dy, z}, at != here, do: at
+    Enum.all?(around, &(&1 in taken or Atlas.cell(Atlas.shared(), &1) == :blocked))
   end
 
   defp retreat(hunt, me) do
@@ -369,15 +410,20 @@ defmodule Agents.Hunt do
   defp restock(hunt) do
     Tidy.tidy(hunt.name)
     Club.take_up(hunt.name)
-    sell_loot(hunt.name, hunt.gear, 250)
+    armed(hunt.name, Body.look_in_bags(hunt.name))
+    Gear.wear(hunt.name)
+    sell_loot(hunt.name, hunt.gear, @in_reach)
     # Potions first: they are what makes the way back safe when money is short. Without
     # mana a mage has no weapon.
-    if Club.spent?(Body.see(hunt.name)), do: buy(hunt.name, "mana potion", potions(Body.see(hunt.name)))
-    buy(hunt.name, "health potion", potions(Body.see(hunt.name)))
+    if Club.spent?(Body.see(hunt.name)), do: buy_potions(hunt.name, "mana potion")
+    buy_potions(hunt.name, "health potion")
     if hunt.ammunition, do: buy(hunt.name, hunt.ammunition, 200)
     buy(hunt.name, "meat", 10)
     drink(hunt.name, 5)
-    Club.put_away(hunt.name, Body.look_in_bags(hunt.name))
+    # With potions for the way.
+    sell_far(hunt.name, hunt.gear, @in_reach)
+    tried(hunt.name, Gear.improve(hunt.name))
+    armed(hunt.name, Club.put_away(hunt.name, Body.look_in_bags(hunt.name)))
     hunt = %{hunt | dry: Reflexes.health_potions(Body.see(hunt.name)) == 0}
     # What was bought is in the bag.
     hunt = load(%{hunt | loaded_at: Clock.now() - @between_loads})
@@ -411,29 +457,83 @@ defmodule Agents.Hunt do
     here = Spot.at(me["pos"])
     worthless = Enum.filter(Tidy.flasks(me), &(Guide.buyers(&1.name, here) == []))
     if worthless != [], do: Tidy.throw_away(name, worthless)
+    for {npc, items} <- name |> for_sale(gear) |> Loot.near(within), do: tried(name, Shop.sell(name, npc, items))
+    :ok
+  end
 
-    buyers =
-      for item <- loot(me, gear),
-          %{npc: npc, distance: far} when far < within <- Enum.take(Guide.buyers(item, here), 1),
-          do: {npc, item}
+  @doc "Sells to somebody further away than that, across the sea if need be, when it is worth it."
+  def sell_far(name, gear, within) do
+    me = Body.look_in_bags(name)
 
-    # The two merchants that take the most; the rest is not worth the walk.
-    buyers
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.sort_by(fn {_, items} -> -length(items) end)
-    |> Enum.take(2)
-    |> Enum.each(fn {npc, items} -> tried(name, Shop.sell(name, npc, items)) end)
+    with true <- me["gold"] + me["bank"] >= @passage,
+         {npc, items} <- name |> for_sale(gear) |> Loot.far(within),
+         Logger.info("[players] #{name} goes to #{npc} to sell #{Enum.join(items, ", ")}"),
+         # Others live there, too.
+         :ok <- tried(name, Shop.sell(name, npc, items)),
+         do: sell_loot(name, gear, within)
+
+    :ok
+  end
+
+  # What nobody near enough buys is only a burden: down with it, the least worth first.
+  defp lighten(name, gear) do
+    me = Body.look_in_bags(name)
+
+    if me["cap"] < @room and throw_least(name, me, gear, "for its weight"), do: lighten(name, gear)
+  end
+
+  @doc """
+  A free slot for something it cannot do without, for the least worth of its loot if need
+  be, but none of `kept`.
+  """
+  def make_room(name, kept \\ []) do
+    me = Tidy.tidy(name)
+    if Tidy.full?(me), do: throw_least(name, me, me["worn"] ++ kept, "to make room")
+    :ok
+  end
+
+  # Answers whether it is gone.
+  defp throw_least(name, me, gear, why) do
+    worth = fn thing -> Enum.max([0 | Enum.map(thing.buyers, &(&1.price * thing.count))]) end
+
+    with [_ | _] = things <- for_sale(name, gear) do
+      %{item: item} = Enum.min_by(things, worth)
+      Logger.info("[players] #{name} throws away #{item}, #{why}")
+      Acts.count(Tidy.throw_away(name, Enum.filter(me["carried"], &(&1.name == item))), item) == 0
+    else
+      [] -> false
+    end
+  end
+
+  defp for_sale(name, gear) do
+    me = Body.see(name)
+    here = Spot.at(me["pos"])
+    for item <- loot(me, gear), do: %{item: item, count: Acts.count(me, item), buyers: Guide.buyers(item, here)}
   end
 
   # Of earlier hunts, too.
   # The wand is in the bag while there is no mana for it.
   defp loot(me, gear) do
     gear = gear ++ me["worn"] ++ if(Club.held?(me), do: Club.wands(me), else: [])
-    for %{name: item} <- me["carried"], item not in gear, not keep?(item), uniq: true, do: item
+    gear = gear ++ Spear.kept(me)
+    # Nor a bag, with whatever is in it.
+    for %{name: item} = one <- me["carried"],
+        item not in gear,
+        not keep?(item),
+        not is_map_key(one, :free),
+        not is_map_key(one, :holds),
+        uniq: true,
+        do: item
   end
 
   defp keep?("empty" <> _), do: false
   defp keep?(item), do: item =~ ~r/coin|token|potion|rope|shovel|pick|machete|arrow|bolt|^(meat|ham)$/
+
+  # What is left in the bag by then nobody here buys, and without potions it does not get far.
+  defp buy_potions(name, potion) do
+    if Acts.count(Body.look_in_bags(name), potion) == 0, do: make_room(name)
+    buy(name, potion, potions(Body.see(name)))
+  end
 
   # From the nearest merchant that can be reached.
   defp buy(name, item, amount) do

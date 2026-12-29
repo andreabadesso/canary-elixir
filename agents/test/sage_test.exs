@@ -53,6 +53,13 @@ defmodule Agents.SageTest do
     {answer, system, prompt}
   end
 
+  test "the leader of a party hears where to hunt, too" do
+    {answer, _, prompt} = ask(%{question: "onde eu caço?", asker: %{@aldo | vocation: :paladin}})
+    assert answer == "É ali."
+    assert prompt =~ "Aldo, paladin level 20"
+    assert prompt =~ "Rat Cellar (Thais): level 14+ para paladin"
+  end
+
   test "a question is searched once and answered once" do
     {answer, system, prompt} =
       ask(%{question: "e os \"ratos\"?", lookups: ["cheese"], talk: ["Aldo: oi", "Zeca: opa"]})

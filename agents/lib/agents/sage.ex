@@ -25,7 +25,7 @@ defmodule Agents.Sage do
     way = to && way(to, near)
     lookups = if to, do: [to | lookups], else: lookups
     passages = find(lookups)
-    hunting = if text =~ ~r/ca[cç]a|hunt|upa|\bxp\b|\bexp/iu, do: hunts(asker.level, asker.vocation), else: []
+    hunting = if text =~ ~r/ca[cç]a|caço|hunt|\bup[ao]|\bxp\b|\bexp/iu, do: hunts(asker.level, asker.vocation), else: []
     facts = Facts.about(lookups ++ Enum.map(passages, & &1.title), near)
 
     prompt =
@@ -73,6 +73,9 @@ defmodule Agents.Sage do
 
   @doc "Hunting places for a level, by the wiki's own advice: the hardest ones still within reach."
   def hunts(level, vocation, most \\ @passages) do
+    # The leader of a party comes with a role, `:paladin`.
+    vocation = to_string(vocation)
+
     {name, column} =
       cond do
         vocation =~ ~r/knight|monk/i -> {"knight", 3}

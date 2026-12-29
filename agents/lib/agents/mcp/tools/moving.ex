@@ -70,10 +70,20 @@ defmodule Agents.Mcp.Tools.Moving do
     end
   end
 
+  # To follow is to walk, so it takes its turn: the world would leave the way of a walk for it,
+  # and that walk would seem blocked by nothing. A routine that keeps asking is told to wait
+  # instead of failing, and the walk goes on.
   defp follow(play, %{creature: wanted}) do
     creature = creature(me(play), wanted)
-    ok!(Acts.act(play.name, "follow", %{creature: creature["id"]}))
-    [following: creature["name"]]
+    walker = Soul.walker(play.name)
+
+    if play.owner != "agent" and walker not in [nil, play.owner] do
+      [following: nil, waiting: "#{walker} is walking the character right now"]
+    else
+      order = fn -> ok!(Acts.act(play.name, "follow", %{creature: creature["id"]})) end
+      if turn!(play, order) == :over, do: refuse("another order came first")
+      [following: creature["name"]]
+    end
   end
 
   defp stop(play, _) do
