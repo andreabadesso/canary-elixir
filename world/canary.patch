@@ -1,0 +1,2153 @@
+diff --git a/src/config/configmanager.cpp b/src/config/configmanager.cpp
+index e5bc946..4c9faf4 100644
+--- a/src/config/configmanager.cpp
++++ b/src/config/configmanager.cpp
+@@ -430,11 +430,22 @@ bool ConfigManager::load() {
+ }
+ 
+ bool ConfigManager::reload() {
+-	m_configString.clear();
+-	m_configInteger.clear();
+-	m_configBoolean.clear();
+-	m_configFloat.clear();
+ 	const bool result = load();
++	// Values change in place: other threads read these maps without a lock, and
++	// getString hands out references into them.
++	const auto refresh = [this](auto &cache) {
++		for (auto &[key, value] : cache) {
++			const auto it = configs.find(key);
++			const auto* fresh = it == configs.end() ? nullptr : std::get_if<std::remove_reference_t<decltype(value)>>(&it->second);
++			if (fresh && *fresh != value) {
++				value = *fresh;
++			}
++		}
++	};
++	refresh(m_configString);
++	refresh(m_configInteger);
++	refresh(m_configBoolean);
++	refresh(m_configFloat);
+ 	if (transformToSHA1(getString(SERVER_MOTD)) != g_game().getMotdHash()) {
+ 		g_game().incrementMotdNum();
+ 	}
+diff --git a/src/creatures/CMakeLists.txt b/src/creatures/CMakeLists.txt
+index b54122f..01762d5 100644
+--- a/src/creatures/CMakeLists.txt
++++ b/src/creatures/CMakeLists.txt
+@@ -22,6 +22,7 @@ target_sources(
+             npcs/npc.cpp
+             npcs/npcs.cpp
+             npcs/spawns/spawn_npc.cpp
++            players/agent/agent_control.cpp
+             players/animus_mastery/animus_mastery.cpp
+             players/grouping/familiars.cpp
+             players/grouping/groups.cpp
+diff --git a/src/creatures/combat/spells.cpp b/src/creatures/combat/spells.cpp
+index 0273f45..f9960d2 100644
+--- a/src/creatures/combat/spells.cpp
++++ b/src/creatures/combat/spells.cpp
+@@ -166,6 +166,13 @@ void Spells::clear() {
+ 	runes.clear();
+ }
+ 
++void Spells::forget(std::string_view file) {
++	// A rune is an action too, and both of its halves know the file.
++	const auto stale = [file](const auto &entry) { return entry.second->Spell::isFrom(file); };
++	std::erase_if(instants, stale);
++	std::erase_if(runes, stale);
++}
++
+ bool Spells::hasInstantSpell(const std::string &word) const {
+ 	if (auto iterate = instants.find(word);
+ 	    iterate != instants.end()) {
+diff --git a/src/creatures/combat/spells.hpp b/src/creatures/combat/spells.hpp
+index d419f50..98b4e34 100644
+--- a/src/creatures/combat/spells.hpp
++++ b/src/creatures/combat/spells.hpp
+@@ -11,6 +11,7 @@
+ 
+ #include "lua/creature/actions.hpp"
+ #include "creatures/players/components/wheel/wheel_definitions.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class InstantSpell;
+ class RuneSpell;
+@@ -58,6 +59,8 @@ public:
+ 	void setInstantSpell(const std::string &word, const std::shared_ptr<InstantSpell> &instant);
+ 
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 	bool registerInstantLuaEvent(const std::shared_ptr<InstantSpell> &instant);
+ 	bool registerRuneLuaEvent(const std::shared_ptr<RuneSpell> &rune);
+ 
+@@ -127,7 +130,7 @@ private:
+ 	bool needTarget;
+ };
+ 
+-class Spell : public BaseSpell {
++class Spell : public BaseSpell, public ScriptOrigin {
+ public:
+ 	Spell();
+ 
+diff --git a/src/creatures/npcs/npc.hpp b/src/creatures/npcs/npc.hpp
+index 5bc04ef..b779ac6 100644
+--- a/src/creatures/npcs/npc.hpp
++++ b/src/creatures/npcs/npc.hpp
+@@ -71,6 +71,10 @@ public:
+ 	[[nodiscard]] const Position &getMasterPos() const;
+ 	void setMasterPos(Position pos);
+ 
++	[[nodiscard]] const std::shared_ptr<NpcType> &getNpcType() const {
++		return npcType;
++	}
++
+ 	uint8_t getSpeechBubble() const override;
+ 	void setSpeechBubble(const uint8_t bubble) const;
+ 
+diff --git a/src/creatures/npcs/npcs.cpp b/src/creatures/npcs/npcs.cpp
+index 5a5d37d..4ffbb9b 100644
+--- a/src/creatures/npcs/npcs.cpp
++++ b/src/creatures/npcs/npcs.cpp
+@@ -131,6 +131,20 @@ bool Npcs::reload() {
+ 	return false;
+ }
+ 
++void Npcs::reset(const std::string &name) {
++	const auto &type = getNpcType(name);
++	if (!type) {
++		return;
++	}
++	type->info = {};
++	for (const auto &npc : g_game().getNpcs()) {
++		if (npc->getNpcType() == type) {
++			npc->closeAllShopWindows();
++			npc->resetPlayerInteractions();
++		}
++	}
++}
++
+ Npcs &Npcs::getInstance() {
+ 	return inject<Npcs>();
+ }
+diff --git a/src/creatures/npcs/npcs.hpp b/src/creatures/npcs/npcs.hpp
+index 47e5d78..fb907df 100644
+--- a/src/creatures/npcs/npcs.hpp
++++ b/src/creatures/npcs/npcs.hpp
+@@ -109,6 +109,8 @@ public:
+ 	// Reset npcs informations on reload
+ 	bool load(bool loadLibs = true, bool loadNpcs = true, bool reloading = false) const;
+ 	bool reload();
++	/// Empties a type for its script to fill again; its NPCs drop who they were talking to.
++	void reset(const std::string &name);
+ 
+ private:
+ 	std::unique_ptr<LuaScriptInterface> scriptInterface;
+diff --git a/src/creatures/players/agent/agent_control.cpp b/src/creatures/players/agent/agent_control.cpp
+new file mode 100644
+index 0000000..f77dbab
+--- /dev/null
++++ b/src/creatures/players/agent/agent_control.cpp
+@@ -0,0 +1,153 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++
++#include "creatures/players/agent/agent_control.hpp"
++
++#include "config/configmanager.hpp"
++#include "creatures/creature.hpp"
++#include "creatures/players/player.hpp"
++#include "game/game.hpp"
++#include "game/modal_window/modal_window.hpp"
++#include "io/functions/iologindata_load_player.hpp"
++#include "creatures/players/management/ban.hpp"
++#include "io/iologindata.hpp"
++#include "items/tile.hpp"
++#include "lua/creature/creatureevent.hpp"
++#include "utils/tools.hpp"
++
++AgentControl &AgentControl::getInstance() {
++	static AgentControl instance;
++	return instance;
++}
++
++void AgentControl::push(const Player &player, AgentEvent event) {
++	event.playerId = player.getID();
++	event.playerName = player.getName();
++	event.timestamp = OTSYS_TIME();
++
++	std::scoped_lock guard(lock);
++	if (events.size() >= MaxQueuedEvents) {
++		events.pop_front(); // nobody is draining: keep the most recent ones
++	}
++	events.emplace_back(std::move(event));
++}
++
++void AgentControl::pushSpeech(const Player &player, const char* kind, int32_t type, const std::shared_ptr<Creature> &speaker, const std::string &text, uint16_t channelId) {
++	AgentEvent event;
++	event.kind = kind;
++	event.type = type;
++	event.text = text;
++	event.channelId = channelId;
++	if (speaker) {
++		event.authorId = speaker->getID();
++		event.author = speaker->getName();
++		event.authorKind = speaker->getPlayer() ? "player" : (speaker->getNpc() ? "npc" : "monster");
++	}
++	push(player, std::move(event));
++}
++
++void AgentControl::pushModal(const Player &player, const ModalWindow &window) {
++	AgentEvent event;
++	event.kind = "modal";
++	event.type = static_cast<int32_t>(window.id);
++	event.author = window.title;
++	event.text = window.message;
++	for (const auto &[text, id] : window.buttons) {
++		event.extra.emplace_back(fmt::format("button:{}", id), text);
++	}
++	for (const auto &[text, id] : window.choices) {
++		event.extra.emplace_back(fmt::format("choice:{}", id), text);
++	}
++	push(player, std::move(event));
++}
++
++std::vector<AgentEvent> AgentControl::drain(size_t limit) {
++	std::scoped_lock guard(lock);
++	const auto count = std::min(limit, events.size());
++	std::vector<AgentEvent> batch;
++	batch.reserve(count);
++	std::move(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(count), std::back_inserter(batch));
++	events.erase(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(count));
++	return batch;
++}
++
++std::shared_ptr<Player> AgentControl::spawn(const std::string &name, std::string &error) {
++	if (const auto &online = g_game().getPlayerByName(name)) {
++		online->setAgentControlled(true);
++		return online;
++	}
++
++	if (g_game().getGameState() != GAME_STATE_NORMAL) {
++		error = "the world is not accepting logins right now";
++		return nullptr;
++	}
++
++	// A character that died stays registered until its owner reconnects.
++	if (const auto &dead = g_game().getDeadPlayer(name)) {
++		if (dead->client) {
++			error = "the character is on the death screen of a game client";
++			return nullptr;
++		}
++		g_game().removeDeadPlayer(name);
++	}
++
++	const auto player = std::make_shared<Player>(nullptr);
++	player->setName(name);
++	player->setID();
++	if (!IOLoginDataLoad::preLoadPlayer(player, name)) {
++		error = "character not found";
++		return nullptr;
++	}
++	if (IOBan::isPlayerNamelocked(player->getGUID())) {
++		error = "character is namelocked";
++		return nullptr;
++	}
++	BanInfo banInfo;
++	if (IOBan::isAccountBanned(player->getAccountId(), banInfo)) {
++		error = "account is banned";
++		return nullptr;
++	}
++	if (!IOLoginData::loadPlayerById(player, player->getGUID(), false)) {
++		error = "character could not be loaded";
++		return nullptr;
++	}
++
++	// Before placement: login scripts already produce messages worth keeping.
++	player->setAgentControlled(true);
++	player->setOperatingSystem(CLIENTOS_NEW_WINDOWS);
++	if (!g_game().placeCreature(player, player->getLoginPosition()) && !g_game().placeCreature(player, player->getTemplePosition(), false, true)) {
++		error = "no free tile at the login position or the temple";
++		return nullptr;
++	}
++	player->lastLoginSaved = std::max<time_t>(time(nullptr), player->lastLoginSaved + 1);
++	player->setLoginProtection(g_configManager().getNumber(LOGIN_PROTECTION_TIME));
++	return player;
++}
++
++bool AgentControl::despawn(const std::shared_ptr<Player> &player, bool force, std::string &error) {
++	if (!force) {
++		const auto &tile = player->getTile();
++		if (tile && tile->hasFlag(TILESTATE_NOLOGOUT)) {
++			error = getReturnMessage(RETURNVALUE_YOUCANNOTLOGOUTHERE);
++			return false;
++		}
++		if (tile && !tile->hasFlag(TILESTATE_PROTECTIONZONE) && player->hasCondition(CONDITION_INFIGHT)) {
++			error = getReturnMessage(RETURNVALUE_YOUMAYNOTLOGOUTDURINGAFIGHT);
++			return false;
++		}
++		if (!g_creatureEvents().playerLogout(player)) {
++			error = "a game script refused the logout";
++			return false;
++		}
++	}
++	player->setAgentControlled(false);
++	player->disconnect();
++	g_game().removeCreature(player, true);
++	return true;
++}
+diff --git a/src/creatures/players/agent/agent_control.hpp b/src/creatures/players/agent/agent_control.hpp
+new file mode 100644
+index 0000000..05ea916
+--- /dev/null
++++ b/src/creatures/players/agent/agent_control.hpp
+@@ -0,0 +1,73 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++
++#pragma once
++
++#ifndef USE_PRECOMPILED_HEADERS
++	#include <cstdint>
++	#include <deque>
++	#include <memory>
++	#include <mutex>
++	#include <string>
++	#include <utility>
++	#include <vector>
++#endif
++
++class Creature;
++class Player;
++struct ModalWindow;
++
++/**
++ * Something an agent-controlled character perceived. The server records the same
++ * facts it would send to a game client, so an agent never learns more than a
++ * human player would. Holds only values: consumers re-resolve creatures by id.
++ */
++struct AgentEvent {
++	uint32_t playerId = 0;
++	std::string playerName;
++	std::string kind; // say, private, channel, text, shop, modal, trade, trade_close, death, client
++	int32_t type = 0; // SpeakClasses or MessageClasses, depending on kind
++	std::string text;
++	uint32_t authorId = 0;
++	std::string author;
++	std::string authorKind; // player, npc, monster
++	uint16_t channelId = 0;
++	int64_t timestamp = 0;
++	std::vector<std::pair<std::string, std::string>> extra;
++};
++
++/**
++ * Bounded queue between the player output hooks and the Lua bridge that forwards
++ * events to the agent gateway.
++ */
++class AgentControl {
++public:
++	static AgentControl &getInstance();
++
++	void push(const Player &player, AgentEvent event);
++	void pushSpeech(const Player &player, const char* kind, int32_t type, const std::shared_ptr<Creature> &speaker, const std::string &text, uint16_t channelId = 0);
++	void pushModal(const Player &player, const ModalWindow &window);
++	[[nodiscard]] std::vector<AgentEvent> drain(size_t limit);
++
++	/**
++	 * Puts a character in the world without a network client.
++	 * Returns the player, or nullptr with the reason in `error`.
++	 */
++	static std::shared_ptr<Player> spawn(const std::string &name, std::string &error);
++	/** Logs a character out under the same rules a client logout follows. */
++	static bool despawn(const std::shared_ptr<Player> &player, bool force, std::string &error);
++
++private:
++	static constexpr size_t MaxQueuedEvents = 20000;
++
++	std::mutex lock;
++	std::deque<AgentEvent> events;
++};
++
++constexpr auto g_agentControl = AgentControl::getInstance;
+diff --git a/src/creatures/players/management/ban.cpp b/src/creatures/players/management/ban.cpp
+index 0aafedc..450a0c3 100644
+--- a/src/creatures/players/management/ban.cpp
++++ b/src/creatures/players/management/ban.cpp
+@@ -44,6 +44,12 @@ void Ban::pruneStaleEntries(uint64_t currentTime) {
+ }
+ 
+ bool Ban::acceptConnection(uint32_t clientIP) {
++	// Browser players all arrive through the local proxy, so one impatient
++	// person would block everybody. The proxy limits each real address instead.
++	if ((clientIP & 0xFF) == 127) { // network byte order: first octet
++		return true;
++	}
++
+ 	std::scoped_lock<std::recursive_mutex> lockClass(lock);
+ 
+ 	const uint64_t currentTime = OTSYS_TIME();
+diff --git a/src/creatures/players/player.cpp b/src/creatures/players/player.cpp
+index d1b12e9..8ebe2ef 100644
+--- a/src/creatures/players/player.cpp
++++ b/src/creatures/players/player.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "creatures/players/player.hpp"
+ 
++#include "creatures/players/agent/agent_control.hpp"
+ #include "account/account.hpp"
+ #include "config/configmanager.hpp"
+ #include "core.hpp"
+@@ -1401,7 +1402,8 @@ std::shared_ptr<KV> Player::kv() const {
+ 
+ bool Player::canSee(const Position &pos) {
+ 	if (!client) {
+-		return false;
++		// An agent has eyes even when nobody is watching through a client.
++		return agentControlled && Creature::canSee(pos);
+ 	}
+ 	return client->canSee(pos);
+ }
+@@ -2033,7 +2035,7 @@ std::shared_ptr<DepotLocker> Player::getDepotLocker(uint32_t depotId) {
+ 	}
+ 
+ 	// We need to make room for stash on 12+ protocol versions and remove it for 10x.
+-	const bool createStash = !client->oldProtocol;
++	const bool createStash = !client || !client->oldProtocol;
+ 
+ 	auto depotLocker = std::make_shared<DepotLocker>(ITEM_LOCKER, createStash ? 4 : 3);
+ 	depotLocker->setDepotId(depotId);
+@@ -2308,6 +2310,19 @@ void Player::removeMagicEffect(const Position &pos, uint16_t type) const {
+ void Player::sendPing() {
+ 	const int64_t timeNow = OTSYS_TIME();
+ 
++	if (agentControlled) {
++		if (!client) {
++			lastPong = timeNow;
++			return;
++		}
++		if (timeNow - lastPong >= 60000) {
++			// Only the spectating client is gone; the agent keeps playing.
++			client->disconnect();
++			lastPong = timeNow;
++			return;
++		}
++	}
++
+ 	bool hasLostConnection = false;
+ 	if ((timeNow - lastPing) >= 5000) {
+ 		lastPing = timeNow;
+@@ -2370,18 +2385,27 @@ void Player::sendSkills() const {
+ }
+ 
+ void Player::sendTextMessage(MessageClasses mclass, const std::string &message) const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "text", mclass, nullptr, message);
++	}
+ 	if (client) {
+ 		client->sendTextMessage(TextMessage(mclass, message));
+ 	}
+ }
+ 
+ void Player::sendTextMessage(const TextMessage &message) const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "text", message.type, nullptr, message.text);
++	}
+ 	if (client) {
+ 		client->sendTextMessage(message);
+ 	}
+ }
+ 
+ void Player::sendReLoginWindow(uint8_t unfairFightReduction) const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "death", unfairFightReduction, nullptr, "");
++	}
+ 	if (client) {
+ 		client->sendReLoginWindow(unfairFightReduction);
+ 	}
+@@ -2394,12 +2418,26 @@ void Player::sendTextWindow(const std::shared_ptr<Item> &item, uint16_t maxlen,
+ }
+ 
+ void Player::sendToChannel(const std::shared_ptr<Creature> &creature, SpeakClasses type, const std::string &text, uint16_t channelId) const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "channel", type, creature, text, channelId);
++	}
+ 	if (client) {
+ 		client->sendToChannel(creature, type, text, channelId);
+ 	}
+ }
+ 
+ void Player::sendShop(const std::shared_ptr<Npc> &npc) const {
++	if (agentControlled) {
++		AgentEvent event;
++		event.kind = "shop";
++		event.author = npc->getName();
++		event.authorId = npc->getID();
++		event.authorKind = "npc";
++		for (const auto &block : npc->getShopItemVector(getGUID())) {
++			event.extra.emplace_back(fmt::format("{}:{}", block.itemId, block.itemSubType), fmt::format("{}|{}|{}", block.itemBuyPrice, block.itemSellPrice, block.itemName));
++		}
++		g_agentControl().push(*this, std::move(event));
++	}
+ 	if (client) {
+ 		client->sendShop(npc);
+ 	}
+@@ -2497,12 +2535,26 @@ void Player::sendMarketCancelOffer(const MarketOfferEx &offer) const {
+ }
+ 
+ void Player::sendTradeItemRequest(const std::string &traderName, const std::shared_ptr<Item> &item, bool ack) const {
++	if (agentControlled && item) {
++		AgentEvent event;
++		event.kind = "trade";
++		event.type = ack ? 1 : 0; // 1: this is what we offered, 0: what the partner offers
++		event.author = traderName;
++		event.text = item->getNameDescription();
++		if (const auto &container = item->getContainer()) {
++			event.extra.emplace_back("contents", container->getContentDescription(false));
++		}
++		g_agentControl().push(*this, std::move(event));
++	}
+ 	if (client) {
+ 		client->sendTradeItemRequest(traderName, item, ack);
+ 	}
+ }
+ 
+ void Player::sendTradeClose() const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "trade_close", 0, nullptr, "");
++	}
+ 	if (client) {
+ 		client->sendCloseTrade();
+ 	}
+@@ -8635,7 +8687,7 @@ void Player::onThink(uint32_t interval) {
+ 	const auto &playerTile = getTile();
+ 	const bool vipStaysOnline = isVip() && g_configManager().getBoolean(VIP_STAY_ONLINE);
+ 	idleTime += interval;
+-	if (playerTile && !playerTile->hasFlag(TILESTATE_NOLOGOUT) && !isAccessPlayer() && !isExerciseTraining() && !vipStaysOnline) {
++	if (playerTile && !agentControlled && !playerTile->hasFlag(TILESTATE_NOLOGOUT) && !isAccessPlayer() && !isExerciseTraining() && !vipStaysOnline) {
+ 		const int32_t kickAfterMinutes = g_configManager().getNumber(KICK_AFTER_MINUTES);
+ 		if (idleTime > (kickAfterMinutes * 60000) + 60000) {
+ 			removePlayer(true);
+@@ -8771,6 +8823,15 @@ void Player::sendUpdateTile(const std::shared_ptr<Tile> &updateTile, const Posit
+ }
+ 
+ void Player::sendChannelMessage(const std::string &author, const std::string &text, SpeakClasses type, uint16_t channel) const {
++	if (agentControlled) {
++		AgentEvent event;
++		event.kind = "channel";
++		event.type = type;
++		event.author = author;
++		event.text = text;
++		event.channelId = channel;
++		g_agentControl().push(*this, std::move(event));
++	}
+ 	if (client) {
+ 		client->sendChannelMessage(author, text, type, channel);
+ 	}
+@@ -8829,6 +8890,9 @@ void Player::sendCreatureTurn(const std::shared_ptr<Creature> &creature) {
+ }
+ 
+ void Player::sendCreatureSay(const std::shared_ptr<Creature> &creature, SpeakClasses type, const std::string &text, const Position* pos) const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "say", type, creature, text);
++	}
+ 	if (client) {
+ 		client->sendCreatureSay(creature, type, text, pos);
+ 	}
+@@ -8841,6 +8905,9 @@ void Player::sendCreatureReload(const std::shared_ptr<Creature> &creature) const
+ }
+ 
+ void Player::sendPrivateMessage(const std::shared_ptr<Player> &speaker, SpeakClasses type, const std::string &text) const {
++	if (agentControlled) {
++		g_agentControl().pushSpeech(*this, "private", type, speaker, text);
++	}
+ 	if (client) {
+ 		client->sendPrivateMessage(speaker, type, text);
+ 	}
+@@ -9019,6 +9086,12 @@ void Player::reloadCreature(const std::shared_ptr<Creature> &creature) const {
+ }
+ 
+ void Player::sendModalWindow(const ModalWindow &modalWindow) {
++	if (agentControlled) {
++		g_agentControl().pushModal(*this, modalWindow);
++		if (!client) {
++			modalWindows.emplace_back(modalWindow.id);
++		}
++	}
+ 	if (!client) {
+ 		return;
+ 	}
+diff --git a/src/creatures/players/player.hpp b/src/creatures/players/player.hpp
+index cd701ab..318d99c 100644
+--- a/src/creatures/players/player.hpp
++++ b/src/creatures/players/player.hpp
+@@ -486,7 +486,19 @@ public:
+ 	uint32_t getIP() const;
+ 
+ 	bool isDisconnected() const {
+-		return getIP() == 0;
++		return getIP() == 0 && !agentControlled;
++	}
++
++	// An agent-controlled character plays through Lua and stays in the world
++	// whether or not a game client is attached to it.
++	bool isAgentControlled() const {
++		return agentControlled;
++	}
++	void setAgentControlled(bool controlled) {
++		agentControlled = controlled;
++	}
++	bool isAutoWalking() const {
++		return !listWalkDir.empty();
+ 	}
+ 
+ #ifdef BUILD_TESTS
+@@ -1713,6 +1725,7 @@ private:
+ 	Position loginPosition;
+ 	Position lastWalkthroughPosition;
+ 
++	bool agentControlled = false;
+ 	time_t lastLoginSaved = 0;
+ 	time_t lastLogout = 0;
+ 
+@@ -1942,6 +1955,8 @@ private:
+ 	friend class Actions;
+ 	friend class IOLoginData;
+ 	friend class ProtocolGame;
++	friend class AgentControl;
++	friend class AgentFunctions;
+ 	friend class MoveEvent;
+ 	friend class BedItem;
+ 	friend class PlayerWheel;
+diff --git a/src/game/game.hpp b/src/game/game.hpp
+index 2b9e9e4..606a9c8 100644
+--- a/src/game/game.hpp
++++ b/src/game/game.hpp
+@@ -71,7 +71,7 @@ static constexpr int32_t EVENT_LUA_GARBAGE_COLLECTION = 60000 * 10; // 10min
+ 
+ static constexpr std::chrono::minutes CACHE_EXPIRATION_TIME { 10 }; // 10min
+ static constexpr std::chrono::minutes HIGHSCORE_CACHE_EXPIRATION_TIME { 10 }; // 10min
+-static constexpr int32_t UPDATE_PLAYERS_ONLINE_DB = 60000 * 10; // 10min
++static constexpr int32_t UPDATE_PLAYERS_ONLINE_DB = 30000; // the website shows it
+ 
+ struct QueryHighscoreCacheEntry {
+ 	std::string query;
+diff --git a/src/items/weapons/weapons.cpp b/src/items/weapons/weapons.cpp
+index 4094a12..c892376 100644
+--- a/src/items/weapons/weapons.cpp
++++ b/src/items/weapons/weapons.cpp
+@@ -76,6 +76,10 @@ void Weapons::clear(bool isFromXML /*= false*/) {
+ 	weapons.clear();
+ }
+ 
++void Weapons::forget(std::string_view file) {
++	std::erase_if(weapons, [file](const auto &entry) { return entry.second && entry.second->isFrom(file); });
++}
++
+ bool Weapons::registerLuaEvent(const WeaponShared_ptr &event, bool fromXML /*= false*/) {
+ 	weapons[event->getID()] = event;
+ 	if (fromXML) {
+diff --git a/src/items/weapons/weapons.hpp b/src/items/weapons/weapons.hpp
+index 093c58a..d689b87 100644
+--- a/src/items/weapons/weapons.hpp
++++ b/src/items/weapons/weapons.hpp
+@@ -12,6 +12,7 @@
+ #include "utils/utils_definitions.hpp"
+ #include "creatures/creatures_definitions.hpp"
+ #include "creatures/combat/combat.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class Weapon;
+ class WeaponMelee;
+@@ -49,6 +50,8 @@ public:
+ 
+ 	bool registerLuaEvent(const WeaponShared_ptr &event, bool fromXML = false);
+ 	void clear(bool isFromXML = false);
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ private:
+ 	std::map<uint32_t, WeaponShared_ptr> weapons;
+@@ -56,7 +59,7 @@ private:
+ 
+ constexpr auto g_weapons = Weapons::getInstance;
+ 
+-class Weapon {
++class Weapon : public ScriptOrigin {
+ public:
+ 	Weapon();
+ 	virtual void configureWeapon(const ItemType &it);
+diff --git a/src/lua/callbacks/event_callback.hpp b/src/lua/callbacks/event_callback.hpp
+index 9250ef1..21d4b90 100644
+--- a/src/lua/callbacks/event_callback.hpp
++++ b/src/lua/callbacks/event_callback.hpp
+@@ -19,6 +19,7 @@
+ 
+ #include "lua/callbacks/callbacks_definitions.hpp"
+ #include "lua/scripts/luascript.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class Creature;
+ class Player;
+@@ -56,7 +57,7 @@ enum TextColor_t : uint8_t;
+  * registration, and execution of custom behavior tied to specific game events.
+  * @note It inherits from the Script class, providing scripting capabilities.
+  */
+-class EventCallback {
++class EventCallback : public ScriptOrigin {
+ private:
+ 	EventCallback_t m_callbackType = EventCallback_t::none; ///< The type of the event callback.
+ 	std::string m_scriptTypeName; ///< The name associated with the script type.
+diff --git a/src/lua/callbacks/events_callbacks.cpp b/src/lua/callbacks/events_callbacks.cpp
+index 70916af..18aa8c6 100644
+--- a/src/lua/callbacks/events_callbacks.cpp
++++ b/src/lua/callbacks/events_callbacks.cpp
+@@ -63,3 +63,9 @@ void EventsCallbacks::addCallback(const std::shared_ptr<EventCallback> &callback
+ void EventsCallbacks::clear() {
+ 	m_callbacks.clear();
+ }
++
++void EventsCallbacks::forget(std::string_view file) {
++	for (auto &[type, entries] : m_callbacks) {
++		std::erase_if(entries, [file](const auto &entry) { return entry.callback && entry.callback->isFrom(file); });
++	}
++}
+diff --git a/src/lua/callbacks/events_callbacks.hpp b/src/lua/callbacks/events_callbacks.hpp
+index a142622..dfe40c7 100644
+--- a/src/lua/callbacks/events_callbacks.hpp
++++ b/src/lua/callbacks/events_callbacks.hpp
+@@ -66,6 +66,8 @@ public:
+ 	 * @brief Clears all registered event callbacks.
+ 	 */
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ 	template <typename... Args>
+ 	[[nodiscard]] bool checkCallback(EventCallback_t eventType, Args &&... args) {
+diff --git a/src/lua/creature/actions.cpp b/src/lua/creature/actions.cpp
+index 94d51f5..d675d24 100644
+--- a/src/lua/creature/actions.cpp
++++ b/src/lua/creature/actions.cpp
+@@ -36,6 +36,14 @@ void Actions::clear() {
+ 	actionPositionMap.clear();
+ }
+ 
++void Actions::forget(std::string_view file) {
++	const auto stale = [file](const auto &entry) { return entry.second->isFrom(file); };
++	std::erase_if(useItemMap, stale);
++	std::erase_if(uniqueItemMap, stale);
++	std::erase_if(actionItemMap, stale);
++	std::erase_if(actionPositionMap, stale);
++}
++
+ bool Actions::registerLuaItemEvent(const std::shared_ptr<Action> &action) {
+ 	auto itemIdVector = action->getItemIdsVector();
+ 	if (itemIdVector.empty()) {
+diff --git a/src/lua/creature/actions.hpp b/src/lua/creature/actions.hpp
+index 19d82d0..594a6c2 100644
+--- a/src/lua/creature/actions.hpp
++++ b/src/lua/creature/actions.hpp
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include "declarations.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class Action;
+ class LuaScriptInterface;
+@@ -20,7 +21,7 @@ class Thing;
+ 
+ struct Position;
+ 
+-class Action {
++class Action : public ScriptOrigin {
+ public:
+ 	explicit Action();
+ 	virtual ~Action() = default;
+@@ -164,6 +165,8 @@ public:
+ 	bool registerLuaEvent(const std::shared_ptr<Action> &action);
+ 	// Clear maps for reloading
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ private:
+ 	bool hasPosition(const Position &position) const {
+diff --git a/src/lua/creature/creatureevent.cpp b/src/lua/creature/creatureevent.cpp
+index 741c237..b05944c 100644
+--- a/src/lua/creature/creatureevent.cpp
++++ b/src/lua/creature/creatureevent.cpp
+@@ -20,6 +20,15 @@ void CreatureEvents::clear() {
+ 	}
+ }
+ 
++// Creatures hold on to their events: they stay, emptied, for the file to fill again.
++void CreatureEvents::forget(std::string_view file) {
++	for (const auto &[name, event] : creatureEvents) {
++		if (event->isFrom(file)) {
++			event->clearEvent();
++		}
++	}
++}
++
+ bool CreatureEvents::registerLuaEvent(const std::shared_ptr<CreatureEvent> &creatureEvent) {
+ 	if (creatureEvent->getEventType() == CREATURE_EVENT_NONE) {
+ 		g_logger().error(
+@@ -36,6 +45,12 @@ bool CreatureEvents::registerLuaEvent(const std::shared_ptr<CreatureEvent> &crea
+ 		//(happens when realoading), it is reused
+ 		if (!oldEvent->isLoaded() && oldEvent->getEventType() == creatureEvent->getEventType()) {
+ 			oldEvent->copyEvent(creatureEvent);
++			return true;
++		}
++		if (!oldEvent->isLoaded()) {
++			// The script turned it into another kind of event: whoever holds the old one holds an empty one.
++			creatureEvents[creatureEvent->getName()] = creatureEvent;
++			return true;
+ 		}
+ 
+ 		return false;
+diff --git a/src/lua/creature/creatureevent.hpp b/src/lua/creature/creatureevent.hpp
+index fe6754f..e4ce0da 100644
+--- a/src/lua/creature/creatureevent.hpp
++++ b/src/lua/creature/creatureevent.hpp
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include "lua/lua_definitions.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class CreatureEvent;
+ class LuaScriptInterface;
+@@ -21,7 +22,7 @@ struct CombatDamage;
+ 
+ enum skills_t : int8_t;
+ 
+-class CreatureEvent {
++class CreatureEvent : public ScriptOrigin {
+ public:
+ 	explicit CreatureEvent();
+ 
+@@ -96,6 +97,8 @@ public:
+ 	bool registerLuaEvent(const std::shared_ptr<CreatureEvent> &event);
+ 	void removeInvalidEvents();
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ private:
+ 	// creature events
+diff --git a/src/lua/creature/movement.cpp b/src/lua/creature/movement.cpp
+index ab6b646..cca5726 100644
+--- a/src/lua/creature/movement.cpp
++++ b/src/lua/creature/movement.cpp
+@@ -33,6 +33,23 @@ void MoveEvents::clear() {
+ 	positionsMap.clear();
+ }
+ 
++void MoveEvents::forget(std::string_view file) {
++	const auto drop = [file](auto &events) {
++		std::erase_if(events, [file](auto &entry) {
++			bool empty = true;
++			for (auto &handlers : entry.second.moveEvent) {
++				std::erase_if(handlers, [file](const auto &handler) { return handler->isFrom(file); });
++				empty = empty && handlers.empty();
++			}
++			return empty;
++		});
++	};
++	drop(uniqueIdMap);
++	drop(actionIdMap);
++	drop(itemIdMap);
++	drop(positionsMap);
++}
++
+ bool MoveEvents::registerLuaItemEvent(const std::shared_ptr<MoveEvent> &moveEvent) {
+ 	auto itemIdVector = moveEvent->getItemIdsVector();
+ 	if (itemIdVector.empty()) {
+diff --git a/src/lua/creature/movement.hpp b/src/lua/creature/movement.hpp
+index 0405f8b..781a10d 100644
+--- a/src/lua/creature/movement.hpp
++++ b/src/lua/creature/movement.hpp
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include "declarations.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class MoveEvent;
+ class LuaScriptInterface;
+@@ -112,6 +113,8 @@ public:
+ 	bool registerLuaPositionEvent(const std::shared_ptr<MoveEvent> &moveEvent);
+ 	bool registerLuaEvent(const std::shared_ptr<MoveEvent> &event);
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ private:
+ 	bool registerEvent(const std::shared_ptr<MoveEvent> &moveEvent, int32_t id, std::map<int32_t, MoveEventList> &moveListMap) const;
+@@ -128,7 +131,7 @@ private:
+ 
+ constexpr auto g_moveEvents = MoveEvents::getInstance;
+ 
+-class MoveEvent final : public SharedObject {
++class MoveEvent final : public SharedObject, public ScriptOrigin {
+ public:
+ 	explicit MoveEvent();
+ 
+diff --git a/src/lua/creature/talkaction.cpp b/src/lua/creature/talkaction.cpp
+index dc50184..bc706ba 100644
+--- a/src/lua/creature/talkaction.cpp
++++ b/src/lua/creature/talkaction.cpp
+@@ -28,6 +28,10 @@ void TalkActions::clear() {
+ 	talkActions.clear();
+ }
+ 
++void TalkActions::forget(std::string_view file) {
++	std::erase_if(talkActions, [file](const auto &entry) { return entry.second->isFrom(file); });
++}
++
+ bool TalkActions::registerLuaEvent(const TalkAction_ptr &talkAction) {
+ 	auto [iterator, inserted] = talkActions.try_emplace(talkAction->getWords(), talkAction);
+ 	return inserted;
+diff --git a/src/lua/creature/talkaction.hpp b/src/lua/creature/talkaction.hpp
+index a6bebe4..a00dadd 100644
+--- a/src/lua/creature/talkaction.hpp
++++ b/src/lua/creature/talkaction.hpp
+@@ -12,13 +12,14 @@
+ #include "account/account.hpp"
+ #include "utils/utils_definitions.hpp"
+ #include "declarations.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class Player;
+ class LuaScriptInterface;
+ class TalkAction;
+ using TalkAction_ptr = std::shared_ptr<TalkAction>;
+ 
+-class TalkAction final {
++class TalkAction final : public ScriptOrigin {
+ public:
+ 	const std::string &getWords() const {
+ 		return m_word;
+@@ -86,6 +87,8 @@ public:
+ 
+ 	bool registerLuaEvent(const TalkAction_ptr &talkAction);
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ 	const std::map<std::string, std::shared_ptr<TalkAction>> &getTalkActionsMap() const {
+ 		return talkActions;
+diff --git a/src/lua/functions/core/CMakeLists.txt b/src/lua/functions/core/CMakeLists.txt
+index 2ce8676..170216f 100644
+--- a/src/lua/functions/core/CMakeLists.txt
++++ b/src/lua/functions/core/CMakeLists.txt
+@@ -13,6 +13,7 @@ target_sources(
+             libs/logger_functions.cpp
+             libs/metrics_functions.cpp
+             libs/kv_functions.cpp
++            network/http_client_functions.cpp
+             network/network_message_functions.cpp
+             network/webhook_functions.cpp
+ )
+diff --git a/src/lua/functions/core/game/game_functions.cpp b/src/lua/functions/core/game/game_functions.cpp
+index 71de5b2..53736ca 100644
+--- a/src/lua/functions/core/game/game_functions.cpp
++++ b/src/lua/functions/core/game/game_functions.cpp
+@@ -13,6 +13,7 @@
+ #include "creatures/monsters/monster.hpp"
+ #include "creatures/monsters/monsters.hpp"
+ #include "creatures/npcs/npc.hpp"
++#include "creatures/npcs/npcs.hpp"
+ #include "creatures/players/player.hpp"
+ #include "game/functions/game_reload.hpp"
+ #include "game/game.hpp"
+@@ -26,6 +27,7 @@
+ #include "lua/functions/creatures/npc/npc_type_functions.hpp"
+ #include "lua/functions/events/event_callback_functions.hpp"
+ #include "lua/scripts/lua_environment.hpp"
++#include "lua/scripts/scripts.hpp"
+ #include "map/spectators.hpp"
+ #include "lua/functions/lua_functions_loader.hpp"
+ 
+@@ -80,6 +82,7 @@ void GameFunctions::init(lua_State* L) {
+ 	Lua::registerMethod(L, "Game", "getClientVersion", GameFunctions::luaGameGetClientVersion);
+ 
+ 	Lua::registerMethod(L, "Game", "reload", GameFunctions::luaGameReload);
++	Lua::registerMethod(L, "Game", "reloadFile", GameFunctions::luaGameReloadFile);
+ 
+ 	Lua::registerMethod(L, "Game", "hasDistanceEffect", GameFunctions::luaGameHasDistanceEffect);
+ 	Lua::registerMethod(L, "Game", "hasEffect", GameFunctions::luaGameHasEffect);
+@@ -165,6 +168,9 @@ int GameFunctions::luaGameCreateMonsterType(lua_State* L) {
+ }
+ 
+ int GameFunctions::luaGameCreateNpcType(lua_State* L) {
++	if (g_scripts().isReloadingFile()) {
++		g_npcs().reset(Lua::getString(L, 1));
++	}
+ 	return NpcTypeFunctions::luaNpcTypeCreate(L);
+ }
+ 
+@@ -799,6 +805,17 @@ int GameFunctions::luaGameReload(lua_State* L) {
+ 	return 1;
+ }
+ 
++int GameFunctions::luaGameReloadFile(lua_State* L) {
++	// Game.reloadFile(path): true, or false and what went wrong
++	const auto &problem = g_scripts().reloadFile(Lua::getString(L, 1));
++	Lua::pushBoolean(L, !problem);
++	if (!problem) {
++		return 1;
++	}
++	Lua::pushString(L, *problem);
++	return 2;
++}
++
+ int GameFunctions::luaGameHasEffect(lua_State* L) {
+ 	// Game.hasEffect(effectId)
+ 	const uint16_t effectId = Lua::getNumber<uint16_t>(L, 1);
+diff --git a/src/lua/functions/core/game/game_functions.hpp b/src/lua/functions/core/game/game_functions.hpp
+index 0636123..79eb86d 100644
+--- a/src/lua/functions/core/game/game_functions.hpp
++++ b/src/lua/functions/core/game/game_functions.hpp
+@@ -62,6 +62,7 @@ private:
+ 	static int luaGameGetClientVersion(lua_State* L);
+ 
+ 	static int luaGameReload(lua_State* L);
++	static int luaGameReloadFile(lua_State* L);
+ 
+ 	static int luaGameGetOfflinePlayer(lua_State* L);
+ 	static int luaGameGetNormalizedPlayerName(lua_State* L);
+diff --git a/src/lua/functions/core/network/core_network_functions.hpp b/src/lua/functions/core/network/core_network_functions.hpp
+index c51b28f..a0657e3 100644
+--- a/src/lua/functions/core/network/core_network_functions.hpp
++++ b/src/lua/functions/core/network/core_network_functions.hpp
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include "lua/scripts/luascript.hpp"
++#include "lua/functions/core/network/http_client_functions.hpp"
+ #include "lua/functions/core/network/network_message_functions.hpp"
+ #include "lua/functions/core/network/webhook_functions.hpp"
+ 
+@@ -22,6 +23,7 @@ public:
+ 	~CoreNetworkFunctions() override = default;
+ 
+ 	static void init(lua_State* L) {
++		HttpClientFunctions::init(L);
+ 		NetworkMessageFunctions::init(L);
+ 		WebhookFunctions::init(L);
+ 	}
+diff --git a/src/lua/functions/core/network/http_client_functions.cpp b/src/lua/functions/core/network/http_client_functions.cpp
+new file mode 100644
+index 0000000..3ca0062
+--- /dev/null
++++ b/src/lua/functions/core/network/http_client_functions.cpp
+@@ -0,0 +1,184 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++
++#include "lua/functions/core/network/http_client_functions.hpp"
++
++#include "lib/thread/thread_pool.hpp"
++#include "lua/functions/lua_functions_loader.hpp"
++
++#include <curl/curl.h>
++
++#ifndef USE_PRECOMPILED_HEADERS
++	#include <algorithm>
++	#include <chrono>
++	#include <memory>
++	#include <mutex>
++	#include <string>
++	#include <unordered_map>
++#endif
++
++namespace {
++	constexpr std::size_t RequestThreads = 3;
++	constexpr size_t MaxPendingRequests = 256;
++	constexpr size_t MaxResponseBytes = 1024 * 1024;
++	constexpr long DefaultTimeoutMs = 30000;
++	constexpr long MaxTimeoutMs = 120000;
++	// Results nobody collected (e.g. a script reloaded mid-request) are dropped
++	// after this, so forgotten ids cannot fill the store for good.
++	constexpr auto AbandonedAfter = std::chrono::minutes(5);
++
++	struct HttpResult {
++		bool done = false;
++		long status = 0;
++		std::chrono::steady_clock::time_point createdAt = std::chrono::steady_clock::now();
++		std::string body;
++	};
++
++	// Shared by the Lua side and the workers. Holds only plain values, so its
++	// destruction order relative to other globals does not matter, and workers
++	// keep their own reference alive until they finish.
++	struct HttpStore {
++		std::mutex lock;
++		uint64_t nextId = 1;
++		std::unordered_map<uint64_t, HttpResult> results;
++	};
++
++	std::shared_ptr<HttpStore> store() {
++		static const auto instance = std::make_shared<HttpStore>();
++		return instance;
++	}
++
++	size_t writeBody(void* contents, size_t size, size_t nmemb, void* userp) {
++		auto* body = static_cast<std::string*>(userp);
++		const size_t bytes = size * nmemb;
++		if (body->size() + bytes > MaxResponseBytes) {
++			return 0; // aborts the transfer instead of growing without bound
++		}
++		body->append(static_cast<const char*>(contents), bytes);
++		return bytes;
++	}
++
++	/**
++	 * Requests wait for somebody else's server, so they never run on the shared
++	 * pool: the dispatcher waits for that pool, and a slow answer would freeze
++	 * the whole game. Tasks only touch the store they share ownership of.
++	 */
++	BS::thread_pool<BS::tp::none> &requestThreads() {
++		static BS::thread_pool<BS::tp::none> threads(RequestThreads);
++		return threads;
++	}
++
++	HttpResult perform(const std::string &method, const std::string &url, const std::string &payload, long timeoutMs) {
++		HttpResult result;
++		result.done = true;
++		CURL* curl = curl_easy_init();
++		if (!curl) {
++			return result;
++		}
++
++		curl_slist* headers = nullptr;
++		headers = curl_slist_append(headers, "content-type: application/json");
++		curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
++		curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeoutMs);
++		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
++		curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
++		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &writeBody);
++		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &result.body);
++		curl_easy_setopt(curl, CURLOPT_USERAGENT, "canary-http-client");
++		if (method == "POST") {
++			curl_easy_setopt(curl, CURLOPT_POST, 1L);
++			curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
++			curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(payload.size()));
++		}
++
++		if (curl_easy_perform(curl) == CURLE_OK) {
++			curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &result.status);
++		} else {
++			result.status = 0;
++			result.body.clear();
++		}
++
++		curl_slist_free_all(headers);
++		curl_easy_cleanup(curl);
++		return result;
++	}
++}
++
++void HttpClientFunctions::init(lua_State* L) {
++	Lua::registerTable(L, "HttpClient");
++	Lua::registerMethod(L, "HttpClient", "request", HttpClientFunctions::luaHttpClientRequest);
++	Lua::registerMethod(L, "HttpClient", "result", HttpClientFunctions::luaHttpClientResult);
++}
++
++int HttpClientFunctions::luaHttpClientRequest(lua_State* L) {
++	// HttpClient.request(method, url[, body = ""[, timeoutMs = 30000]])
++	static std::once_flag curlInit;
++	std::call_once(curlInit, [] { curl_global_init(CURL_GLOBAL_ALL); });
++
++	std::string method = Lua::getString(L, 1);
++	std::ranges::transform(method, method.begin(), ::toupper);
++	const std::string url = Lua::getString(L, 2);
++	const std::string payload = Lua::getString(L, 3);
++	const long timeoutMs = std::clamp<long>(Lua::getNumber<long>(L, 4, DefaultTimeoutMs), 100, MaxTimeoutMs);
++
++	if ((method != "GET" && method != "POST") || url.empty()) {
++		Lua::reportErrorFunc("HttpClient.request: expected method GET or POST and a url");
++		lua_pushnil(L);
++		return 1;
++	}
++
++	const auto shared = store();
++	uint64_t id = 0;
++	{
++		std::scoped_lock guard(shared->lock);
++		const auto now = std::chrono::steady_clock::now();
++		std::erase_if(shared->results, [now](const auto &entry) {
++			return entry.second.done && now - entry.second.createdAt > AbandonedAfter;
++		});
++		if (shared->results.size() >= MaxPendingRequests) {
++			lua_pushnil(L); // callers treat this like any failed request
++			return 1;
++		}
++		id = shared->nextId++;
++		shared->results.emplace(id, HttpResult {});
++	}
++
++	requestThreads().detach_task([shared, id, method, url, payload, timeoutMs] {
++		auto result = perform(method, url, payload, timeoutMs);
++		std::scoped_lock guard(shared->lock);
++		// The entry is gone only if the store was drained; then nobody waits for it.
++		if (auto it = shared->results.find(id); it != shared->results.end()) {
++			result.createdAt = std::chrono::steady_clock::now(); // expiry counts from completion
++			it->second = std::move(result);
++		}
++	});
++
++	lua_pushnumber(L, static_cast<lua_Number>(id));
++	return 1;
++}
++
++int HttpClientFunctions::luaHttpClientResult(lua_State* L) {
++	// HttpClient.result(id) -> status, body | nil while pending
++	const auto id = Lua::getNumber<uint64_t>(L, 1);
++	const auto shared = store();
++	HttpResult result;
++	{
++		std::scoped_lock guard(shared->lock);
++		const auto it = shared->results.find(id);
++		if (it == shared->results.end() || !it->second.done) {
++			lua_pushnil(L);
++			return 1;
++		}
++		result = std::move(it->second);
++		shared->results.erase(it);
++	}
++	lua_pushnumber(L, static_cast<lua_Number>(result.status));
++	Lua::pushString(L, result.body);
++	return 2;
++}
+diff --git a/src/lua/functions/core/network/http_client_functions.hpp b/src/lua/functions/core/network/http_client_functions.hpp
+new file mode 100644
+index 0000000..1ed3c91
+--- /dev/null
++++ b/src/lua/functions/core/network/http_client_functions.hpp
+@@ -0,0 +1,33 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++
++#pragma once
++
++struct lua_State;
++
++/**
++ * Asynchronous HTTP for Lua scripts, built on a request id instead of a callback:
++ *
++ *   local id = HttpClient.request("POST", url, body[, timeoutMs])  -- nil when rejected
++ *   local status, body = HttpClient.result(id)  -- nil while pending; status 0 on transport error
++ *
++ * Requests run on the thread pool. No Lua reference, creature or `this` crosses
++ * that boundary: workers only see immutable strings and a shared result store,
++ * so a reload or a shutdown cannot leave a worker pointing at dead Lua state.
++ * Scripts poll for results (for example from a GlobalEvent) and must re-resolve
++ * any creature by id when the result arrives.
++ */
++class HttpClientFunctions {
++public:
++	static void init(lua_State* L);
++
++private:
++	static int luaHttpClientRequest(lua_State* L);
++	static int luaHttpClientResult(lua_State* L);
++};
+diff --git a/src/lua/functions/creatures/CMakeLists.txt b/src/lua/functions/creatures/CMakeLists.txt
+index 96d573d..adaeb84 100644
+--- a/src/lua/functions/creatures/CMakeLists.txt
++++ b/src/lua/functions/creatures/CMakeLists.txt
+@@ -13,6 +13,7 @@ target_sources(
+             npc/npc_functions.cpp
+             npc/npc_type_functions.cpp
+             npc/shop_functions.cpp
++            player/agent_functions.cpp
+             player/group_functions.cpp
+             player/guild_functions.cpp
+             player/mount_functions.cpp
+diff --git a/src/lua/functions/creatures/player/agent_functions.cpp b/src/lua/functions/creatures/player/agent_functions.cpp
+new file mode 100644
+index 0000000..71368ea
+--- /dev/null
++++ b/src/lua/functions/creatures/player/agent_functions.cpp
+@@ -0,0 +1,515 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++#include "lua/functions/creatures/player/agent_functions.hpp"
++
++#include "creatures/npcs/npc.hpp"
++#include "creatures/players/agent/agent_control.hpp"
++#include "creatures/players/player.hpp"
++#include "game/game.hpp"
++#include "items/containers/container.hpp"
++#include "items/tile.hpp"
++#include "lua/functions/lua_functions_loader.hpp"
++
++namespace {
++	constexpr uint8_t MaxOpenContainers = 16;
++	constexpr size_t MaxWalkSteps = 255;
++
++	// Resolves argument 1 to an online player that is currently agent-controlled.
++	std::shared_ptr<Player> controlled(lua_State* L) {
++		const auto &player = g_game().getPlayerByID(Lua::getNumber<uint32_t>(L, 1));
++		return player && !player->isRemoved() && player->isAgentControlled() ? player : nullptr;
++	}
++
++	int done(lua_State* L, bool success) {
++		Lua::pushBoolean(L, success);
++		return 1;
++	}
++
++	int fail(lua_State* L, const std::string &error) {
++		lua_pushnil(L);
++		Lua::pushString(L, error);
++		return 2;
++	}
++
++	/**
++	 * Client-style address of an item. Containers the player carries are opened on
++	 * demand, as a client would; anything else must already have been opened
++	 * through a normal use, which is where distance and ownership are checked.
++	 */
++	bool locate(const std::shared_ptr<Player> &player, const std::shared_ptr<Item> &item, Position &position, uint8_t &stackPos) {
++		const auto &parent = item->getParent();
++		if (!parent) {
++			return false;
++		}
++		if (const auto &container = parent->getContainer()) {
++			int8_t cid = static_cast<int8_t>(player->getContainerID(container));
++			if (cid < 0) {
++				if (container->getHoldingPlayer() != player) {
++					return false;
++				}
++				for (uint8_t candidate = 0; candidate < MaxOpenContainers; ++candidate) {
++					if (!player->getContainerByID(candidate)) {
++						player->addContainer(candidate, container);
++						cid = static_cast<int8_t>(candidate);
++						break;
++					}
++				}
++				if (cid < 0) {
++					// Every window is taken: reuse the last one.
++					cid = MaxOpenContainers - 1;
++					player->closeContainer(static_cast<uint8_t>(cid));
++					player->addContainer(static_cast<uint8_t>(cid), container);
++				}
++			}
++			const auto index = container->getThingIndex(item);
++			if (index < 0 || index > std::numeric_limits<uint8_t>::max()) {
++				return false;
++			}
++			stackPos = static_cast<uint8_t>(index);
++			position = Position(0xFFFF, static_cast<uint16_t>(0x40 | cid), stackPos);
++			return true;
++		}
++		if (parent->getCreature() == player) {
++			for (uint8_t slot = CONST_SLOT_FIRST; slot <= CONST_SLOT_LAST; ++slot) {
++				if (player->getInventoryItem(static_cast<Slots_t>(slot)) == item) {
++					position = Position(0xFFFF, slot, 0);
++					stackPos = 0;
++					return true;
++				}
++			}
++			return false;
++		}
++		if (const auto &tile = parent->getTile()) {
++			const auto index = tile->getThingIndex(item);
++			if (index < 0) {
++				return false;
++			}
++			position = tile->getPosition();
++			stackPos = static_cast<uint8_t>(index);
++			return true;
++		}
++		return false;
++	}
++}
++
++void AgentFunctions::init(lua_State* L) {
++	Lua::registerTable(L, "Agent");
++	Lua::registerMethod(L, "Agent", "spawn", AgentFunctions::luaAgentSpawn);
++	Lua::registerMethod(L, "Agent", "despawn", AgentFunctions::luaAgentDespawn);
++	Lua::registerMethod(L, "Agent", "setControlled", AgentFunctions::luaAgentSetControlled);
++	Lua::registerMethod(L, "Agent", "isControlled", AgentFunctions::luaAgentIsControlled);
++	Lua::registerMethod(L, "Agent", "hasClient", AgentFunctions::luaAgentHasClient);
++	Lua::registerMethod(L, "Agent", "drain", AgentFunctions::luaAgentDrain);
++	Lua::registerMethod(L, "Agent", "tell", AgentFunctions::luaAgentTell);
++	Lua::registerMethod(L, "Agent", "walk", AgentFunctions::luaAgentWalk);
++	Lua::registerMethod(L, "Agent", "isWalking", AgentFunctions::luaAgentIsWalking);
++	Lua::registerMethod(L, "Agent", "stop", AgentFunctions::luaAgentStop);
++	Lua::registerMethod(L, "Agent", "turn", AgentFunctions::luaAgentTurn);
++	Lua::registerMethod(L, "Agent", "say", AgentFunctions::luaAgentSay);
++	Lua::registerMethod(L, "Agent", "attack", AgentFunctions::luaAgentAttack);
++	Lua::registerMethod(L, "Agent", "follow", AgentFunctions::luaAgentFollow);
++	Lua::registerMethod(L, "Agent", "setFightModes", AgentFunctions::luaAgentSetFightModes);
++	Lua::registerMethod(L, "Agent", "locate", AgentFunctions::luaAgentLocate);
++	Lua::registerMethod(L, "Agent", "useItem", AgentFunctions::luaAgentUseItem);
++	Lua::registerMethod(L, "Agent", "useItemOn", AgentFunctions::luaAgentUseItemOn);
++	Lua::registerMethod(L, "Agent", "useOnCreature", AgentFunctions::luaAgentUseOnCreature);
++	Lua::registerMethod(L, "Agent", "moveItem", AgentFunctions::luaAgentMoveItem);
++	Lua::registerMethod(L, "Agent", "look", AgentFunctions::luaAgentLook);
++	Lua::registerMethod(L, "Agent", "lookCreature", AgentFunctions::luaAgentLookCreature);
++	Lua::registerMethod(L, "Agent", "loot", AgentFunctions::luaAgentLoot);
++	Lua::registerMethod(L, "Agent", "closeContainer", AgentFunctions::luaAgentCloseContainer);
++	Lua::registerMethod(L, "Agent", "buy", AgentFunctions::luaAgentBuy);
++	Lua::registerMethod(L, "Agent", "sell", AgentFunctions::luaAgentSell);
++	Lua::registerMethod(L, "Agent", "closeShop", AgentFunctions::luaAgentCloseShop);
++	Lua::registerMethod(L, "Agent", "trade", AgentFunctions::luaAgentTrade);
++	Lua::registerMethod(L, "Agent", "acceptTrade", AgentFunctions::luaAgentAcceptTrade);
++	Lua::registerMethod(L, "Agent", "closeTrade", AgentFunctions::luaAgentCloseTrade);
++	Lua::registerMethod(L, "Agent", "partyInvite", AgentFunctions::luaAgentPartyInvite);
++	Lua::registerMethod(L, "Agent", "partyJoin", AgentFunctions::luaAgentPartyJoin);
++	Lua::registerMethod(L, "Agent", "partyLeave", AgentFunctions::luaAgentPartyLeave);
++	Lua::registerMethod(L, "Agent", "partyShare", AgentFunctions::luaAgentPartyShare);
++	Lua::registerMethod(L, "Agent", "answerModal", AgentFunctions::luaAgentAnswerModal);
++}
++
++int AgentFunctions::luaAgentSpawn(lua_State* L) {
++	// Agent.spawn(name) -> playerId | nil, error
++	std::string error;
++	const auto &player = AgentControl::spawn(Lua::getString(L, 1), error);
++	if (!player) {
++		return fail(L, error);
++	}
++	lua_pushnumber(L, player->getID());
++	return 1;
++}
++
++int AgentFunctions::luaAgentDespawn(lua_State* L) {
++	// Agent.despawn(playerId[, force = false]) -> true | nil, error
++	const auto &player = controlled(L);
++	if (!player) {
++		return fail(L, "character is not online");
++	}
++	std::string error;
++	if (!AgentControl::despawn(player, Lua::getBoolean(L, 2, false), error)) {
++		return fail(L, error);
++	}
++	return done(L, true);
++}
++
++int AgentFunctions::luaAgentSetControlled(lua_State* L) {
++	// Agent.setControlled(playerId, controlled)
++	const auto &player = g_game().getPlayerByID(Lua::getNumber<uint32_t>(L, 1));
++	if (player) {
++		player->setAgentControlled(Lua::getBoolean(L, 2, true));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentIsControlled(lua_State* L) {
++	// Agent.isControlled(playerId)
++	return done(L, controlled(L) != nullptr);
++}
++
++int AgentFunctions::luaAgentHasClient(lua_State* L) {
++	// Agent.hasClient(playerId)
++	const auto &player = controlled(L);
++	return done(L, player && player->client != nullptr);
++}
++
++int AgentFunctions::luaAgentDrain(lua_State* L) {
++	// Agent.drain([limit = 500]) -> { { player, name, kind, type, text, author, ... }, ... }
++	const auto batch = g_agentControl().drain(Lua::getNumber<uint32_t>(L, 1, 500));
++	lua_createtable(L, static_cast<int>(batch.size()), 0);
++	int index = 0;
++	for (const auto &event : batch) {
++		lua_createtable(L, 0, 11);
++		Lua::setField(L, "player", event.playerId);
++		Lua::setField(L, "name", event.playerName);
++		Lua::setField(L, "kind", event.kind);
++		Lua::setField(L, "type", event.type);
++		Lua::setField(L, "text", event.text);
++		Lua::setField(L, "authorId", event.authorId);
++		Lua::setField(L, "author", event.author);
++		Lua::setField(L, "authorKind", event.authorKind);
++		Lua::setField(L, "channel", event.channelId);
++		Lua::setField(L, "at", static_cast<lua_Number>(event.timestamp));
++		if (!event.extra.empty()) {
++			lua_createtable(L, 0, static_cast<int>(event.extra.size()));
++			for (const auto &[key, value] : event.extra) {
++				Lua::setField(L, key.c_str(), value);
++			}
++			lua_setfield(L, -2, "extra");
++		}
++		lua_rawseti(L, -2, ++index);
++	}
++	return 1;
++}
++
++int AgentFunctions::luaAgentTell(lua_State* L) {
++	// Agent.tell(playerId, text): a message from the character's owner to its agent
++	const auto &player = controlled(L);
++	if (player) {
++		g_agentControl().pushSpeech(*player, "owner", 0, nullptr, Lua::getString(L, 2));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentWalk(lua_State* L) {
++	// Agent.walk(playerId, { direction, ... })
++	const auto &player = controlled(L);
++	if (!player || !lua_istable(L, 2)) {
++		return done(L, false);
++	}
++	std::vector<Direction> directions;
++	const auto length = std::min<size_t>(lua_objlen(L, 2), MaxWalkSteps);
++	directions.reserve(length);
++	for (size_t i = 1; i <= length; ++i) {
++		lua_rawgeti(L, 2, static_cast<int>(i));
++		const auto direction = Lua::getNumber<uint8_t>(L, -1);
++		lua_pop(L, 1);
++		if (direction > DIRECTION_LAST) {
++			return done(L, false);
++		}
++		directions.emplace_back(static_cast<Direction>(direction));
++	}
++	if (directions.empty()) {
++		return done(L, false);
++	}
++	// The walk list is consumed from its back, as in the protocol handler.
++	std::ranges::reverse(directions);
++	g_game().playerAutoWalk(player->getID(), directions);
++	return done(L, true);
++}
++
++int AgentFunctions::luaAgentIsWalking(lua_State* L) {
++	// Agent.isWalking(playerId)
++	const auto &player = controlled(L);
++	return done(L, player && player->isAutoWalking());
++}
++
++int AgentFunctions::luaAgentStop(lua_State* L) {
++	// Agent.stop(playerId): stops walking, attacking and following
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerStopAutoWalk(player->getID());
++		g_game().playerCancelAttackAndFollow(player->getID());
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentTurn(lua_State* L) {
++	// Agent.turn(playerId, direction)
++	const auto &player = controlled(L);
++	const auto direction = Lua::getNumber<uint8_t>(L, 2);
++	if (!player || direction > DIRECTION_WEST) {
++		return done(L, false);
++	}
++	g_game().playerTurn(player->getID(), static_cast<Direction>(direction));
++	return done(L, true);
++}
++
++int AgentFunctions::luaAgentSay(lua_State* L) {
++	// Agent.say(playerId, talkType, text[, receiver = ""[, channelId = 0]])
++	const auto &player = controlled(L);
++	const auto text = Lua::getString(L, 3);
++	if (!player || text.empty() || text.length() > 255) {
++		return done(L, false);
++	}
++	g_game().playerSay(player->getID(), Lua::getNumber<uint16_t>(L, 5, 0), Lua::getNumber<SpeakClasses>(L, 2), Lua::getString(L, 4), text);
++	return done(L, true);
++}
++
++int AgentFunctions::luaAgentAttack(lua_State* L) {
++	// Agent.attack(playerId, creatureId): 0 stops attacking. Returns whether the target was accepted.
++	const auto &player = controlled(L);
++	if (!player) {
++		return done(L, false);
++	}
++	const auto creatureId = Lua::getNumber<uint32_t>(L, 2, 0);
++	g_game().playerSetAttackedCreature(player->getID(), creatureId);
++	const auto &target = player->getAttackedCreature();
++	return done(L, creatureId == 0 ? !target : target && target->getID() == creatureId);
++}
++
++int AgentFunctions::luaAgentFollow(lua_State* L) {
++	// Agent.follow(playerId, creatureId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerFollowCreature(player->getID(), Lua::getNumber<uint32_t>(L, 2, 0));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentSetFightModes(lua_State* L) {
++	// Agent.setFightModes(playerId, fightMode (1 attack, 2 balanced, 3 defense), chase, secure)
++	const auto &player = controlled(L);
++	const auto mode = Lua::getNumber<uint8_t>(L, 2);
++	if (!player || mode < FIGHTMODE_ATTACK || mode > FIGHTMODE_DEFENSE) {
++		return done(L, false);
++	}
++	g_game().playerSetFightModes(player->getID(), static_cast<FightMode_t>(mode), Lua::getBoolean(L, 3, true), Lua::getBoolean(L, 4, true), PVP_MODE_DOVE);
++	return done(L, true);
++}
++
++int AgentFunctions::luaAgentLocate(lua_State* L) {
++	// Agent.locate(playerId, item) -> position, stackPos | nil
++	const auto &player = controlled(L);
++	const auto &item = Lua::getUserdataShared<Item>(L, 2, "Item");
++	Position position;
++	uint8_t stackPos = 0;
++	if (!player || !item || !locate(player, item, position, stackPos)) {
++		lua_pushnil(L);
++		return 1;
++	}
++	Lua::pushPosition(L, position);
++	lua_pushnumber(L, stackPos);
++	return 2;
++}
++
++int AgentFunctions::luaAgentUseItem(lua_State* L) {
++	// Agent.useItem(playerId, position, stackPos, itemId[, containerWindow])
++	const auto &player = controlled(L);
++	if (!player) {
++		return done(L, false);
++	}
++	uint8_t window = Lua::getNumber<uint8_t>(L, 5, 0xFF);
++	if (window >= MaxOpenContainers) {
++		// First free window; the last one is recycled when all are taken.
++		window = MaxOpenContainers - 1;
++		for (uint8_t candidate = 0; candidate < MaxOpenContainers; ++candidate) {
++			if (!player->getContainerByID(candidate)) {
++				window = candidate;
++				break;
++			}
++		}
++	}
++	g_game().playerUseItem(player->getID(), Lua::getPosition(L, 2), Lua::getNumber<uint8_t>(L, 3), window, Lua::getNumber<uint16_t>(L, 4));
++	return done(L, true);
++}
++
++int AgentFunctions::luaAgentUseItemOn(lua_State* L) {
++	// Agent.useItemOn(playerId, fromPosition, fromStackPos, fromItemId, toPosition, toStackPos, toItemId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerUseItemEx(player->getID(), Lua::getPosition(L, 2), Lua::getNumber<uint8_t>(L, 3), Lua::getNumber<uint16_t>(L, 4), Lua::getPosition(L, 5), Lua::getNumber<uint8_t>(L, 6), Lua::getNumber<uint16_t>(L, 7));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentUseOnCreature(lua_State* L) {
++	// Agent.useOnCreature(playerId, fromPosition, fromStackPos, creatureId, itemId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerUseWithCreature(player->getID(), Lua::getPosition(L, 2), Lua::getNumber<uint8_t>(L, 3), Lua::getNumber<uint32_t>(L, 4), Lua::getNumber<uint16_t>(L, 5));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentMoveItem(lua_State* L) {
++	// Agent.moveItem(playerId, fromPosition, itemId, fromStackPos, toPosition, count)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerMoveThing(player->getID(), Lua::getPosition(L, 2), Lua::getNumber<uint16_t>(L, 3), Lua::getNumber<uint8_t>(L, 4), Lua::getPosition(L, 5), Lua::getNumber<uint8_t>(L, 6, 1));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentLook(lua_State* L) {
++	// Agent.look(playerId, position, stackPos, itemId): the answer arrives as a "text" event
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerLookAt(player->getID(), Lua::getNumber<uint16_t>(L, 4, 0), Lua::getPosition(L, 2), Lua::getNumber<uint8_t>(L, 3));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentLookCreature(lua_State* L) {
++	// Agent.lookCreature(playerId, creatureId): the answer arrives as a "text" event
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerLookInBattleList(player->getID(), Lua::getNumber<uint32_t>(L, 2));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentLoot(lua_State* L) {
++	// Agent.loot(playerId, position, itemId, stackPos): quick loot of one corpse
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerQuickLoot(player->getID(), Lua::getPosition(L, 2), Lua::getNumber<uint16_t>(L, 3), Lua::getNumber<uint8_t>(L, 4), nullptr, false, false);
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentCloseContainer(lua_State* L) {
++	// Agent.closeContainer(playerId, window)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerCloseContainer(player->getID(), Lua::getNumber<uint8_t>(L, 2));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentBuy(lua_State* L) {
++	// Agent.buy(playerId, itemId, subType, amount[, ignoreCapacity[, inBackpacks]])
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerBuyItem(player->getID(), Lua::getNumber<uint16_t>(L, 2), Lua::getNumber<uint8_t>(L, 3), Lua::getNumber<uint16_t>(L, 4), Lua::getBoolean(L, 5, false), Lua::getBoolean(L, 6, false));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentSell(lua_State* L) {
++	// Agent.sell(playerId, itemId, subType, amount): equipped items are never sold
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerSellItem(player->getID(), Lua::getNumber<uint16_t>(L, 2), Lua::getNumber<uint8_t>(L, 3), Lua::getNumber<uint16_t>(L, 4), true);
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentCloseShop(lua_State* L) {
++	// Agent.closeShop(playerId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerCloseShop(player->getID());
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentTrade(lua_State* L) {
++	// Agent.trade(playerId, position, stackPos, partnerId, itemId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerRequestTrade(player->getID(), Lua::getPosition(L, 2), Lua::getNumber<uint8_t>(L, 3), Lua::getNumber<uint32_t>(L, 4), Lua::getNumber<uint16_t>(L, 5));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentAcceptTrade(lua_State* L) {
++	// Agent.acceptTrade(playerId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerAcceptTrade(player->getID());
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentCloseTrade(lua_State* L) {
++	// Agent.closeTrade(playerId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerCloseTrade(player->getID());
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentPartyInvite(lua_State* L) {
++	// Agent.partyInvite(playerId, invitedId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerInviteToParty(player->getID(), Lua::getNumber<uint32_t>(L, 2));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentPartyJoin(lua_State* L) {
++	// Agent.partyJoin(playerId, leaderId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerJoinParty(player->getID(), Lua::getNumber<uint32_t>(L, 2));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentPartyLeave(lua_State* L) {
++	// Agent.partyLeave(playerId)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerLeaveParty(player->getID());
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentPartyShare(lua_State* L) {
++	// Agent.partyShare(playerId, active)
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerEnableSharedPartyExperience(player->getID(), Lua::getBoolean(L, 2, true));
++	}
++	return done(L, player != nullptr);
++}
++
++int AgentFunctions::luaAgentAnswerModal(lua_State* L) {
++	// Agent.answerModal(playerId, windowId, buttonId[, choiceId])
++	const auto &player = controlled(L);
++	if (player) {
++		g_game().playerAnswerModalWindow(player->getID(), Lua::getNumber<uint32_t>(L, 2), Lua::getNumber<uint8_t>(L, 3), Lua::getNumber<uint8_t>(L, 4, 0xFF));
++	}
++	return done(L, player != nullptr);
++}
+diff --git a/src/lua/functions/creatures/player/agent_functions.hpp b/src/lua/functions/creatures/player/agent_functions.hpp
+new file mode 100644
+index 0000000..0767bca
+--- /dev/null
++++ b/src/lua/functions/creatures/player/agent_functions.hpp
+@@ -0,0 +1,63 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++#pragma once
++
++struct lua_State;
++
++/**
++ * `Agent`: drives a character from Lua through the same Game::player* entry
++ * points the network protocol uses, so range, exhaustion, line of sight,
++ * capacity and ownership rules apply to agents exactly as they do to people.
++ * Every function takes the player id, never a player object.
++ */
++class AgentFunctions {
++public:
++	static void init(lua_State* L);
++
++private:
++	static int luaAgentSpawn(lua_State* L);
++	static int luaAgentDespawn(lua_State* L);
++	static int luaAgentSetControlled(lua_State* L);
++	static int luaAgentIsControlled(lua_State* L);
++	static int luaAgentHasClient(lua_State* L);
++	static int luaAgentDrain(lua_State* L);
++	static int luaAgentTell(lua_State* L);
++
++	static int luaAgentWalk(lua_State* L);
++	static int luaAgentIsWalking(lua_State* L);
++	static int luaAgentStop(lua_State* L);
++	static int luaAgentTurn(lua_State* L);
++	static int luaAgentSay(lua_State* L);
++	static int luaAgentAttack(lua_State* L);
++	static int luaAgentFollow(lua_State* L);
++	static int luaAgentSetFightModes(lua_State* L);
++
++	static int luaAgentLocate(lua_State* L);
++	static int luaAgentUseItem(lua_State* L);
++	static int luaAgentUseItemOn(lua_State* L);
++	static int luaAgentUseOnCreature(lua_State* L);
++	static int luaAgentMoveItem(lua_State* L);
++	static int luaAgentLook(lua_State* L);
++	static int luaAgentLookCreature(lua_State* L);
++	static int luaAgentLoot(lua_State* L);
++	static int luaAgentCloseContainer(lua_State* L);
++
++	static int luaAgentBuy(lua_State* L);
++	static int luaAgentSell(lua_State* L);
++	static int luaAgentCloseShop(lua_State* L);
++	static int luaAgentTrade(lua_State* L);
++	static int luaAgentAcceptTrade(lua_State* L);
++	static int luaAgentCloseTrade(lua_State* L);
++
++	static int luaAgentPartyInvite(lua_State* L);
++	static int luaAgentPartyJoin(lua_State* L);
++	static int luaAgentPartyLeave(lua_State* L);
++	static int luaAgentPartyShare(lua_State* L);
++	static int luaAgentAnswerModal(lua_State* L);
++};
+diff --git a/src/lua/functions/creatures/player/player_functions.cpp b/src/lua/functions/creatures/player/player_functions.cpp
+index a755019..adf4323 100644
+--- a/src/lua/functions/creatures/player/player_functions.cpp
++++ b/src/lua/functions/creatures/player/player_functions.cpp
+@@ -521,6 +521,7 @@ void PlayerFunctions::init(lua_State* L) {
+ 	Lua::registerMethod(L, "Player", "removeCustomOutfit", PlayerFunctions::luaPlayerRemoveCustomOutfit);
+ 	Lua::registerMethod(L, "Player", "addCustomOutfit", PlayerFunctions::luaPlayerAddCustomOutfit);
+ 
++	AgentFunctions::init(L);
+ 	GroupFunctions::init(L);
+ 	GuildFunctions::init(L);
+ 	MountFunctions::init(L);
+diff --git a/src/lua/functions/creatures/player/player_functions.hpp b/src/lua/functions/creatures/player/player_functions.hpp
+index 40d558e..3d59468 100644
+--- a/src/lua/functions/creatures/player/player_functions.hpp
++++ b/src/lua/functions/creatures/player/player_functions.hpp
+@@ -9,6 +9,7 @@
+ 
+ #pragma once
+ 
++#include "lua/functions/creatures/player/agent_functions.hpp"
+ #include "lua/functions/creatures/player/group_functions.hpp"
+ #include "lua/functions/creatures/player/guild_functions.hpp"
+ #include "lua/functions/creatures/player/mount_functions.hpp"
+diff --git a/src/lua/global/globalevent.cpp b/src/lua/global/globalevent.cpp
+index 27daad7..8de9cb4 100644
+--- a/src/lua/global/globalevent.cpp
++++ b/src/lua/global/globalevent.cpp
+@@ -67,6 +67,14 @@ void GlobalEvents::clear() {
+ 	timerMap.clear();
+ }
+ 
++// Not from inside a global event: think() and timer() are walking these maps.
++void GlobalEvents::forget(std::string_view file) {
++	const auto stale = [file](const auto &entry) { return entry.second->isFrom(file); };
++	std::erase_if(thinkMap, stale);
++	std::erase_if(serverMap, stale);
++	std::erase_if(timerMap, stale);
++}
++
+ bool GlobalEvents::registerLuaEvent(const std::shared_ptr<GlobalEvent> &globalEvent) {
+ 	if (globalEvent->getEventType() == GLOBALEVENT_TIMER) {
+ 		const auto result = timerMap.emplace(globalEvent->getName(), globalEvent);
+diff --git a/src/lua/global/globalevent.hpp b/src/lua/global/globalevent.hpp
+index a90f6c4..6deb9f1 100644
+--- a/src/lua/global/globalevent.hpp
++++ b/src/lua/global/globalevent.hpp
+@@ -11,6 +11,7 @@
+ 
+ #include "utils/utils_definitions.hpp"
+ #include "lua/lua_definitions.hpp"
++#include "lua/scripts/script_origin.hpp"
+ 
+ class LuaScriptInterface;
+ class GlobalEvent;
+@@ -43,6 +44,8 @@ public:
+ 
+ 	bool registerLuaEvent(const std::shared_ptr<GlobalEvent> &globalEvent);
+ 	void clear();
++	/// Drops what a script file registered, before the file runs again.
++	void forget(std::string_view file);
+ 
+ private:
+ 	GlobalEventMap thinkMap, serverMap, timerMap;
+@@ -52,7 +55,7 @@ private:
+ 
+ constexpr auto g_globalEvents = GlobalEvents::getInstance;
+ 
+-class GlobalEvent {
++class GlobalEvent : public ScriptOrigin {
+ public:
+ 	explicit GlobalEvent();
+ 
+diff --git a/src/lua/scripts/luascript.cpp b/src/lua/scripts/luascript.cpp
+index 2bbfed7..cadcce5 100644
+--- a/src/lua/scripts/luascript.cpp
++++ b/src/lua/scripts/luascript.cpp
+@@ -586,7 +586,8 @@ int32_t LuaScriptInterface::loadFile(const std::string &file, const std::string
+ 	// execute it
+ 	ret = protectedCall(luaState, 0, 0);
+ 	if (ret != 0) {
+-		reportError(nullptr, popString(luaState));
++		lastLuaError = popString(luaState);
++		reportError(nullptr, lastLuaError);
+ 		resetScriptEnv();
+ 		return -1;
+ 	}
+diff --git a/src/lua/scripts/script_origin.hpp b/src/lua/scripts/script_origin.hpp
+new file mode 100644
+index 0000000..71ca41c
+--- /dev/null
++++ b/src/lua/scripts/script_origin.hpp
+@@ -0,0 +1,48 @@
++/**
++ * Canary - A free and open-source MMORPG server emulator
++ * Copyright (©) 2019–present OpenTibiaBR <opentibiabr@outlook.com>
++ * Repository: https://github.com/opentibiabr/canary
++ * License: https://github.com/opentibiabr/canary/blob/main/LICENSE
++ * Contributors: https://github.com/opentibiabr/canary/graphs/contributors
++ * Website: https://docs.opentibiabr.com/
++ */
++
++#pragma once
++
++#ifndef USE_PRECOMPILED_HEADERS
++	#include <memory>
++	#include <string>
++	#include <string_view>
++	#include <utility>
++#endif
++
++/**
++ * Remembers which script file created a handler, so that Scripts::reloadFile can
++ * replace the handlers of one file. Handlers made by C++ or XML have no file.
++ */
++class ScriptOrigin {
++public:
++	/// While it lives, new handlers belong to this file. Dispatcher thread only.
++	class Loading {
++	public:
++		explicit Loading(std::string file) :
++			previous(std::exchange(current, std::make_shared<const std::string>(std::move(file)))) { }
++		~Loading() {
++			current = std::move(previous);
++		}
++
++		Loading(const Loading &) = delete;
++		Loading &operator=(const Loading &) = delete;
++
++	private:
++		std::shared_ptr<const std::string> previous;
++	};
++
++	[[nodiscard]] bool isFrom(std::string_view file) const {
++		return origin && *origin == file;
++	}
++
++private:
++	static inline std::shared_ptr<const std::string> current;
++	std::shared_ptr<const std::string> origin = current;
++};
+diff --git a/src/lua/scripts/scripts.cpp b/src/lua/scripts/scripts.cpp
+index 00a80b7..90a9143 100644
+--- a/src/lua/scripts/scripts.cpp
++++ b/src/lua/scripts/scripts.cpp
+@@ -59,6 +59,32 @@ void Scripts::clearAllScripts() const {
+ 	g_monsters().clear();
+ }
+ 
++std::optional<std::string> Scripts::reloadFile(const std::string &file) {
++	g_actions().forget(file);
++	g_creatureEvents().forget(file);
++	g_talkActions().forget(file);
++	g_globalEvents().forget(file);
++	g_spells().forget(file);
++	g_moveEvents().forget(file);
++	g_weapons().forget(file);
++	g_callbacks().forget(file);
++
++	const auto path = std::filesystem::current_path() / file;
++	// A name that starts with "#" is a script somebody turned off.
++	if (!std::filesystem::exists(path) || path.filename().string().starts_with('#')) {
++		return std::nullopt;
++	}
++
++	const ScriptOrigin::Loading loading(file);
++	reloadingFile = true;
++	const bool loaded = scriptInterface.loadFile(path.string(), path.filename().string()) != -1;
++	reloadingFile = false;
++	if (!loaded) {
++		return scriptInterface.getLastLuaError();
++	}
++	return std::nullopt;
++}
++
+ bool Scripts::loadEventSchedulerScripts(const std::filesystem::path &filePath) {
+ 	if (!std::filesystem::exists(filePath) || !std::filesystem::is_regular_file(filePath)) {
+ 		g_logger().warn("{} - Cannot load file '{}'", __FUNCTION__, filePath.string());
+@@ -166,6 +192,7 @@ bool Scripts::loadScripts(std::string_view folderName, bool isLib, bool reload)
+ 			}
+ 
+ 			const auto scriptPath = realPath.string();
++			const ScriptOrigin::Loading loading(realPath.lexically_relative(std::filesystem::current_path()).generic_string());
+ 			// If the function 'loadFile' returns -1, then there was an error loading the file
+ 			if (scriptInterface.loadFile(scriptPath, file, sourceMetadata ? &*sourceMetadata : nullptr) == -1) {
+ 				// Log the error and the file path, and skip to the next iteration of the loop.
+diff --git a/src/lua/scripts/scripts.hpp b/src/lua/scripts/scripts.hpp
+index c397c27..3113b13 100644
+--- a/src/lua/scripts/scripts.hpp
++++ b/src/lua/scripts/scripts.hpp
+@@ -11,6 +11,10 @@
+ 
+ #include "lua/scripts/luascript.hpp"
+ 
++#ifndef USE_PRECOMPILED_HEADERS
++	#include <optional>
++#endif
++
+ class Scripts {
+ public:
+ 	// non-copyable
+@@ -23,12 +27,25 @@ public:
+ 
+ 	bool loadEventSchedulerScripts(const std::filesystem::path &filePath);
+ 	bool loadScripts(std::string_view folderName, bool isLib, bool reload);
++
++	/**
++	 * Runs one script file again, replacing what it had registered; a file that is
++	 * gone only loses it. Everything else in the world stays as it is.
++	 * Never call it from inside a handler of the file or a global event.
++	 * @param file path from the working directory, as in data/scripts/x.lua
++	 * @return what went wrong, or nothing
++	 */
++	std::optional<std::string> reloadFile(const std::string &file);
++	[[nodiscard]] bool isReloadingFile() const {
++		return reloadingFile;
++	}
+ 	LuaScriptInterface &getScriptInterface() {
+ 		return scriptInterface;
+ 	}
+ 
+ private:
+ 	LuaScriptInterface scriptInterface;
++	bool reloadingFile = false;
+ 	Scripts();
+ };
+ 
+diff --git a/src/server/network/protocol/protocolgame.cpp b/src/server/network/protocol/protocolgame.cpp
+index c0c933c..08f898d 100644
+--- a/src/server/network/protocol/protocolgame.cpp
++++ b/src/server/network/protocol/protocolgame.cpp
+@@ -1148,6 +1148,14 @@ void ProtocolGame::logout(bool displayEffect, bool forced) {
+ 		return;
+ 	}
+ 
++	if (player->isAgentControlled() && !player->isRemoved() && !player->isDead()) {
++		// The person watching leaves; the agent stays in the world.
++		acceptPackets = false;
++		clearReusableSessionHints();
++		sendSessionEndInformation(forced ? SESSION_END_FORCECLOSE : SESSION_END_LOGOUT);
++		return;
++	}
++
+ 	bool removePlayer = !player->isRemoved() && !forced;
+ 	auto tile = player->getTile();
+ 	if (removePlayer && !player->isAccessPlayer()) {
+diff --git a/src/server/network/protocol/protocollogin.cpp b/src/server/network/protocol/protocollogin.cpp
+index 30ba3ea..9be58cb 100644
+--- a/src/server/network/protocol/protocollogin.cpp
++++ b/src/server/network/protocol/protocollogin.cpp
+@@ -140,9 +140,16 @@ void ProtocolLogin::getCharacterList(const std::string &accountDescriptor, const
+ 	}
+ 
+ 	// Get premium days, check is premium and get lastday
+-	output->addByte(account.getPremiumRemainingDays());
+-	output->addByte(account.getPremiumLastDay() > getTimeNow());
+-	output->add<uint32_t>(account.getPremiumLastDay());
++	if (g_configManager().getBoolean(FREE_PREMIUM)) {
++		// Everybody is premium here: do not let the character list say otherwise.
++		output->addByte(0); // account status: ok
++		output->addByte(1); // subscription: premium
++		output->add<uint32_t>(0); // never expires
++	} else {
++		output->addByte(account.getPremiumRemainingDays());
++		output->addByte(account.getPremiumLastDay() > getTimeNow());
++		output->add<uint32_t>(account.getPremiumLastDay());
++	}
+ 
+ 	send(output);
+ 

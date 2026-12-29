@@ -11,6 +11,8 @@ if config_env() != :test do
     language: System.get_env("EDGE_LANGUAGE", "en"),
     game_port: number.("EDGE_GAME_PORT", "7372"),
     password_checks: number.("EDGE_PASSWORD_CHECKS", "1"),
+    # Sign-up and login of the website, too. Off: somebody else answers those.
+    site: System.get_env("EDGE_SITE", "0") == "1",
     argon2: System.get_env("EDGE_ARGON2", "m=65536,t=2,p=2"),
     database: [
       socket: System.fetch_env!("EDGE_DATABASE_SOCKET"),

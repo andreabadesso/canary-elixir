@@ -3,6 +3,8 @@ defmodule Edge.Attempts do
   Wrong passwords in the last minutes, by address and by account. The limit of an
   account does not hold for an address that has entered it before: a stranger
   who guesses must not lock the owner out.
+
+  The website counts otherwise, see `turn?/2`: every attempt with a name, right or wrong.
   """
   use GenServer
 
@@ -10,6 +12,8 @@ defmodule Edge.Attempts do
   @remember :timer.hours(24 * 30)
   @by_address 15
   @by_account 30
+  @turns 12
+  @turns_last :timer.minutes(10)
 
   def start_link(options), do: GenServer.start_link(__MODULE__, options, name: __MODULE__)
 
@@ -30,6 +34,13 @@ defmodule Edge.Attempts do
   def right(address, account, now \\ now()) do
     :ets.insert(__MODULE__, {{:known, address, account}, 1, now + @remember})
     :ok
+  end
+
+  @doc "Counts one more of those who come with this and says whether it may go on: twelve in ten minutes."
+  def turn?(who, now \\ now()) do
+    slot = {:turn, who}
+    if :ets.lookup_element(__MODULE__, slot, 3, 0) < now, do: :ets.delete(__MODULE__, slot)
+    :ets.update_counter(__MODULE__, slot, 1, {slot, 0, now + @turns_last}) <= @turns
   end
 
   # This window, and the part of the one before that is still less than a window ago.

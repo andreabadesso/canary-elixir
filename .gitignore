@@ -1,2 +1,6 @@
 /_build/
 /deps/
+/agents/_build/
+/agents/deps/
+/data/
+/atlas/

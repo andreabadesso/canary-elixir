@@ -17,9 +17,14 @@ defmodule Edge.Passwords do
   end
 
   @doc "`{:ok, right?}`, or `:busy` when too many people are in line."
-  def check(password, stored, server \\ __MODULE__) do
-    # A function keeps the password out of whatever a crash writes down.
-    GenServer.call(server, {:check, fn -> right?(password, stored) end}, @patience)
+  def check(password, stored, server \\ __MODULE__), do: in_line(fn -> right?(password, stored) end, server)
+
+  @doc "`{:ok, stored}` for a new password, as the world would store it, or `:busy`: it costs what a check costs."
+  def store(password, server \\ __MODULE__), do: in_line(fn -> stored(password) end, server)
+
+  # A function keeps the password out of whatever a crash writes down.
+  defp in_line(work, server) do
+    GenServer.call(server, {:check, work}, @patience)
   catch
     :exit, _ -> :busy
   end
@@ -30,8 +35,7 @@ defmodule Edge.Passwords do
   end
 
   def right?(password, <<"$", _::binary>> = stored) do
-    parameters = Application.get_env(:canary_edge, :argon2, @stock)
-    Argon2.verify_pass(password, "$argon2id$v=19$" <> parameters <> stored)
+    Argon2.verify_pass(password, prefix() <> stored)
   end
 
   # Accounts from before: SHA-1 in hexadecimal.
@@ -40,6 +44,19 @@ defmodule Edge.Passwords do
   end
 
   def right?(_, _), do: false
+
+  defp stored(password) do
+    [memory, passes, lanes] =
+      for {part, name} <- Enum.zip(String.split(parameters(), ","), ["m=", "t=", "p="]),
+          do: part |> String.replace_prefix(name, "") |> String.to_integer()
+
+    # The library wants the memory as a power of two.
+    cost = [m_cost: round(:math.log2(memory)), t_cost: passes, parallelism: lanes, argon2_type: 2]
+    password |> Argon2.hash_pwd_salt(cost) |> String.replace_prefix(prefix(), "")
+  end
+
+  defp prefix, do: "$argon2id$v=19$" <> parameters()
+  defp parameters, do: Application.get_env(:canary_edge, :argon2, @stock)
 
   @impl true
   def init(options) do

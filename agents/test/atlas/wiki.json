@@ -1,0 +1,597 @@
+{
+	"rows": [
+		[
+			1,
+			"Windy Isle",
+			"Isle of Wind",
+			"",
+			"An island where sailors never stop. The captain sails there for 80 gold."
+		],
+		[
+			2,
+			"Windy Isle",
+			"Isle of Wind",
+			"Creatures",
+			"Pirates, sea serpents and one very old hydra are hunting near the northern caves."
+		],
+		[
+			3,
+			"Windy Isle",
+			"Isle of Wind",
+			"Way",
+			"Take the ship, walk north, climbing the ladders until the caves."
+		],
+		[
+			4,
+			"Route:Windy Isle",
+			"",
+			"",
+			"Sail from the harbour, say hi, island, yes."
+		],
+		[
+			5,
+			"Marsh Hydra",
+			"Hydras, Swamp Hydra",
+			"",
+			"health: 2350 experience: 2100 weakness: energy. Hydras heal themselves and live in marshes."
+		],
+		[
+			6,
+			"Marsh Hydra",
+			"Hydras, Swamp Hydra",
+			"Strategy",
+			"Mages stand diagonally. Knights are blocking while mages are shooting energy."
+		],
+		[
+			7,
+			"Marsh Hydra Trophy",
+			"",
+			"",
+			"A trophy of a hydra that hangs on the wall."
+		],
+		[
+			8,
+			"The Hydra Hunters (Book)",
+			"",
+			"",
+			"text: hydra hydra hydra hydra. We hunted the hydra."
+		],
+		[
+			9,
+			"Boots of Hurry",
+			"BOH",
+			"",
+			"armor: 0 speed: +20. Everybody is running faster in these boots."
+		],
+		[
+			10,
+			"Hydra Caves",
+			"",
+			"",
+			"city: Marshville lvlknights: 80. A good hunting place for hydras."
+		],
+		[
+			11,
+			"The Lost Ring Quest",
+			"Lost Ring",
+			"",
+			"reward: a ring and 5000 gold. requirements: a rope, a shovel."
+		],
+		[
+			12,
+			"The Lost Ring Quest",
+			"Lost Ring",
+			"Walkthrough",
+			"Go down the hole, kill the hydras, open the chest and take the ring."
+		],
+		[
+			13,
+			"Ação Café",
+			"",
+			"",
+			"Café com açúcar: naïve coffee, ação e reação, ß and Ångström."
+		],
+		[
+			14,
+			"Café NPCs",
+			"",
+			"",
+			"Nobody sells coffee here, relational and conditional traders."
+		],
+		[
+			15,
+			"Sword",
+			"Swords",
+			"",
+			"A sword, attack 14. Happily formalized, electricity and hopping ponies."
+		],
+		[
+			16,
+			"Shield",
+			"",
+			"",
+			"A shield, defense 14. Used by knights who agreed on fighting."
+		],
+		[
+			17,
+			"Empty",
+			"",
+			"Section only",
+			""
+		]
+	],
+	"names": [
+		[
+			"Windy Isle",
+			1
+		],
+		[
+			"Isle of Wind",
+			1
+		],
+		[
+			"Route:Windy Isle",
+			4
+		],
+		[
+			"Marsh Hydra",
+			5
+		],
+		[
+			"Hydras",
+			5
+		],
+		[
+			"Swamp Hydra",
+			5
+		],
+		[
+			"Marsh Hydra Trophy",
+			7
+		],
+		[
+			"The Hydra Hunters (Book)",
+			8
+		],
+		[
+			"Boots of Hurry",
+			9
+		],
+		[
+			"BOH",
+			9
+		],
+		[
+			"Hydra Caves",
+			10
+		],
+		[
+			"The Lost Ring Quest",
+			11
+		],
+		[
+			"Lost Ring",
+			11
+		],
+		[
+			"Ação Café",
+			13
+		],
+		[
+			"Café NPCs",
+			14
+		],
+		[
+			"Sword",
+			15
+		],
+		[
+			"Swords",
+			15
+		],
+		[
+			"Shield",
+			16
+		],
+		[
+			"Empty",
+			17
+		]
+	],
+	"hunts": [
+		"Hydra Caves",
+		"Windy Isle"
+	],
+	"asked": [
+		{
+			"question": "windy isle",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Route:Windy Isle",
+					"section": "",
+					"text": "Sail from the harbour, say hi, island, yes."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "",
+					"text": "An island where sailors never stop. The captain sails there for 80 gold."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "Creatures",
+					"text": "Pirates, sea serpents and one very old hydra are hunting near the northern caves."
+				}
+			]
+		},
+		{
+			"question": "Windy Isle hydra",
+			"limit": 2,
+			"found": [
+				{
+					"title": "Route:Windy Isle",
+					"section": "",
+					"text": "Sail from the harbour, say hi, island, yes."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "",
+					"text": "An island where sailors never stop. The captain sails there for 80 gold."
+				}
+			]
+		},
+		{
+			"question": "hydras",
+			"limit": 12,
+			"found": [
+				{
+					"title": "Marsh Hydra",
+					"section": "",
+					"text": "health: 2350 experience: 2100 weakness: energy. Hydras heal themselves and live in marshes."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "Strategy",
+					"text": "Mages stand diagonally. Knights are blocking while mages are shooting energy."
+				},
+				{
+					"title": "Hydra Caves",
+					"section": "",
+					"text": "city: Marshville lvlknights: 80. A good hunting place for hydras."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "Creatures",
+					"text": "Pirates, sea serpents and one very old hydra are hunting near the northern caves."
+				},
+				{
+					"title": "The Hydra Hunters (Book)",
+					"section": "",
+					"text": "text: hydra hydra hydra hydra. We hunted the hydra."
+				},
+				{
+					"title": "Marsh Hydra Trophy",
+					"section": "",
+					"text": "A trophy of a hydra that hangs on the wall."
+				},
+				{
+					"title": "The Lost Ring Quest",
+					"section": "Walkthrough",
+					"text": "Go down the hole, kill the hydras, open the chest and take the ring."
+				}
+			]
+		},
+		{
+			"question": "hydra",
+			"limit": 3,
+			"found": [
+				{
+					"title": "Hydra Caves",
+					"section": "",
+					"text": "city: Marshville lvlknights: 80. A good hunting place for hydras."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "Strategy",
+					"text": "Mages stand diagonally. Knights are blocking while mages are shooting energy."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "",
+					"text": "health: 2350 experience: 2100 weakness: energy. Hydras heal themselves and live in marshes."
+				}
+			]
+		},
+		{
+			"question": "BOH",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Boots of Hurry",
+					"section": "",
+					"text": "armor: 0 speed: +20. Everybody is running faster in these boots."
+				}
+			]
+		},
+		{
+			"question": "boh",
+			"limit": 1,
+			"found": [
+				{
+					"title": "Boots of Hurry",
+					"section": "",
+					"text": "armor: 0 speed: +20. Everybody is running faster in these boots."
+				}
+			]
+		},
+		{
+			"question": "how do I hunt a hydra?",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Hydra Caves",
+					"section": "",
+					"text": "city: Marshville lvlknights: 80. A good hunting place for hydras."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "Creatures",
+					"text": "Pirates, sea serpents and one very old hydra are hunting near the northern caves."
+				},
+				{
+					"title": "The Hydra Hunters (Book)",
+					"section": "",
+					"text": "text: hydra hydra hydra hydra. We hunted the hydra."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "Strategy",
+					"text": "Mages stand diagonally. Knights are blocking while mages are shooting energy."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "",
+					"text": "health: 2350 experience: 2100 weakness: energy. Hydras heal themselves and live in marshes."
+				},
+				{
+					"title": "Marsh Hydra Trophy",
+					"section": "",
+					"text": "A trophy of a hydra that hangs on the wall."
+				}
+			]
+		},
+		{
+			"question": "Lost Ring reward",
+			"limit": 6,
+			"found": [
+				{
+					"title": "The Lost Ring Quest",
+					"section": "",
+					"text": "reward: a ring and 5000 gold. requirements: a rope, a shovel."
+				},
+				{
+					"title": "The Lost Ring Quest",
+					"section": "Walkthrough",
+					"text": "Go down the hole, kill the hydras, open the chest and take the ring."
+				}
+			]
+		},
+		{
+			"question": "acao cafe",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Ação Café",
+					"section": "",
+					"text": "Café com açúcar: naïve coffee, ação e reação, ß and Ångström."
+				},
+				{
+					"title": "Café NPCs",
+					"section": "",
+					"text": "Nobody sells coffee here, relational and conditional traders."
+				}
+			]
+		},
+		{
+			"question": "AÇÃO",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Ação Café",
+					"section": "",
+					"text": "Café com açúcar: naïve coffee, ação e reação, ß and Ångström."
+				}
+			]
+		},
+		{
+			"question": "the of",
+			"limit": 6,
+			"found": []
+		},
+		{
+			"question": "\"' OR 1=1 --",
+			"limit": 6,
+			"found": []
+		},
+		{
+			"question": "a* NEAR(b",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Windy Isle",
+					"section": "Creatures",
+					"text": "Pirates, sea serpents and one very old hydra are hunting near the northern caves."
+				}
+			]
+		},
+		{
+			"question": "climb ladder ship north",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Windy Isle",
+					"section": "Way",
+					"text": "Take the ship, walk north, climbing the ladders until the caves."
+				}
+			]
+		},
+		{
+			"question": "traders",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Café NPCs",
+					"section": "",
+					"text": "Nobody sells coffee here, relational and conditional traders."
+				}
+			]
+		},
+		{
+			"question": "relate condition",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Café NPCs",
+					"section": "",
+					"text": "Nobody sells coffee here, relational and conditional traders."
+				}
+			]
+		},
+		{
+			"question": "formal electric hop pony happy",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Sword",
+					"section": "",
+					"text": "A sword, attack 14. Happily formalized, electricity and hopping ponies."
+				}
+			]
+		},
+		{
+			"question": "knights fighting energy mages",
+			"limit": 12,
+			"found": [
+				{
+					"title": "Marsh Hydra",
+					"section": "Strategy",
+					"text": "Mages stand diagonally. Knights are blocking while mages are shooting energy."
+				},
+				{
+					"title": "Shield",
+					"section": "",
+					"text": "A shield, defense 14. Used by knights who agreed on fighting."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "",
+					"text": "health: 2350 experience: 2100 weakness: energy. Hydras heal themselves and live in marshes."
+				}
+			]
+		},
+		{
+			"question": "sword shield",
+			"limit": 2,
+			"found": [
+				{
+					"title": "Sword",
+					"section": "",
+					"text": "A sword, attack 14. Happily formalized, electricity and hopping ponies."
+				},
+				{
+					"title": "Shield",
+					"section": "",
+					"text": "A shield, defense 14. Used by knights who agreed on fighting."
+				}
+			]
+		},
+		{
+			"question": "nothing like this unicorns",
+			"limit": 6,
+			"found": []
+		},
+		{
+			"question": "section only",
+			"limit": 6,
+			"found": [
+				{
+					"title": "Empty",
+					"section": "Section only",
+					"text": ""
+				}
+			]
+		},
+		{
+			"question": "   ",
+			"limit": 6,
+			"found": []
+		},
+		{
+			"question": "Marsh Hydra Hydra Caves",
+			"limit": 12,
+			"found": [
+				{
+					"title": "Marsh Hydra",
+					"section": "",
+					"text": "health: 2350 experience: 2100 weakness: energy. Hydras heal themselves and live in marshes."
+				},
+				{
+					"title": "Marsh Hydra",
+					"section": "Strategy",
+					"text": "Mages stand diagonally. Knights are blocking while mages are shooting energy."
+				},
+				{
+					"title": "Hydra Caves",
+					"section": "",
+					"text": "city: Marshville lvlknights: 80. A good hunting place for hydras."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "Creatures",
+					"text": "Pirates, sea serpents and one very old hydra are hunting near the northern caves."
+				},
+				{
+					"title": "Marsh Hydra Trophy",
+					"section": "",
+					"text": "A trophy of a hydra that hangs on the wall."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "Way",
+					"text": "Take the ship, walk north, climbing the ladders until the caves."
+				},
+				{
+					"title": "The Hydra Hunters (Book)",
+					"section": "",
+					"text": "text: hydra hydra hydra hydra. We hunted the hydra."
+				},
+				{
+					"title": "The Lost Ring Quest",
+					"section": "Walkthrough",
+					"text": "Go down the hole, kill the hydras, open the chest and take the ring."
+				}
+			]
+		},
+		{
+			"question": "ß",
+			"limit": 6,
+			"found": []
+		},
+		{
+			"question": "gold 5000",
+			"limit": 6,
+			"found": [
+				{
+					"title": "The Lost Ring Quest",
+					"section": "",
+					"text": "reward: a ring and 5000 gold. requirements: a rope, a shovel."
+				},
+				{
+					"title": "Windy Isle",
+					"section": "",
+					"text": "An island where sailors never stop. The captain sails there for 80 gold."
+				}
+			]
+		}
+	]
+}

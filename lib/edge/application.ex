@@ -16,7 +16,7 @@ defmodule Edge.Application do
       {
         Bandit,
         # "Going away" when this service stops: the page comes back, unlike after 1000.
-        plug: Edge.Router,
+        plug: {Edge.Router, site: Application.fetch_env!(:canary_edge, :site)},
         ip: {127, 0, 0, 1},
         port: Application.fetch_env!(:canary_edge, :port),
         startup_log: false,

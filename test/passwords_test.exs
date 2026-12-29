@@ -26,6 +26,20 @@ defmodule Edge.PasswordsTest do
     Application.delete_env(:canary_edge, :argon2)
   end
 
+  test "stores a new password as the world would" do
+    {:ok, server} = Passwords.start_link(name: :new_passwords)
+
+    for parameters <- ["m=65536,t=2,p=2", "m=65536,t=2,p=1"] do
+      Application.put_env(:canary_edge, :argon2, parameters)
+      assert {:ok, "$" <> _ = stored} = Passwords.store("a-new-password", server)
+      assert [_, _, _] = String.split(stored, "$")
+      assert Passwords.right?("a-new-password", stored)
+      refute Passwords.right?("another-password", stored)
+    end
+  after
+    Application.delete_env(:canary_edge, :argon2)
+  end
+
   test "an answer that cannot be is not an accident" do
     {:ok, server} = Passwords.start_link(name: :broken_passwords)
     assert {:ok, false} = Passwords.pretend("whatever", server)

@@ -23,4 +23,13 @@ defmodule Edge.AttemptsTest do
     assert Attempts.allowed?({10, 1, 0, 1}, "owner", 0)
     assert Attempts.allowed?({10, 3, 0, 1}, "another", 0)
   end
+
+  test "whoever comes with one name has twelve turns in ten minutes, right or wrong" do
+    for _ <- 1..12, do: assert(Attempts.turn?({"login", "me"}, 0))
+    refute Attempts.turn?({"login", "me"}, 0)
+    refute Attempts.turn?({"login", "me"}, 9 * @minute)
+    assert Attempts.turn?({"login", "you"}, 0)
+    assert Attempts.turn?({"register", "me"}, 0)
+    assert Attempts.turn?({"login", "me"}, 11 * @minute)
+  end
 end

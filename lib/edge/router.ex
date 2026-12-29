@@ -1,5 +1,8 @@
 defmodule Edge.Router do
-  @moduledoc "The addresses under /ws/ that nginx sends here."
+  @moduledoc """
+  The addresses that nginx sends here: those under /ws/ and, with `:site`, the two of the
+  website that take a password.
+  """
   @behaviour Plug
   import Plug.Conn
 
@@ -27,6 +30,10 @@ defmodule Edge.Router do
     |> put_resp_header("cache-control", "no-store")
     |> put_resp_header("cross-origin-resource-policy", "same-origin")
     |> send_resp(200, JSON.encode!(%{world: state}))
+  end
+
+  def call(%{method: "POST", path_info: ["api", what]} = conn, options) when what in ["login", "register"] do
+    if options[:site], do: Edge.Site.call(conn, what), else: send_resp(conn, 404, "not found")
   end
 
   def call(conn, _), do: send_resp(conn, 404, "not found")
